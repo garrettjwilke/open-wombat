@@ -10,4 +10,7 @@ int usb_host_ready(void);
 /* 0 = waiting for attach, 1 = resetting/enumerating/retrying, 2 = ready */
 int usb_host_stage(void);
 
+/* Number of active HID boot keyboard/mouse interfaces. */
+int usb_host_hid_count(void);
+
 #endif

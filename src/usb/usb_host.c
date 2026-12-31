@@ -502,3 +502,13 @@ int usb_host_stage(void)
         return 2;
     return host_state == 0 ? 0 : 1;
 }
+
+int usb_host_hid_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_HID_IFACES; i++) {
+        if (hids[i].present)
+            n++;
+    }
+    return n;
+}

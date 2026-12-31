@@ -40,7 +40,7 @@ def test_launch_and_mouse_via_hub():
             "hub: downstream devices get addresses 2 and 3")
     require(kbd.proto_ifaces == [0] and mouse.proto_ifaces == [0],
             "hub: boot protocol set on the right interfaces")
-    require((emu.gpio.get(0x1F886030, 1) & 1) == 0,
+    require((emu.gpio.get(0x1F886130, 0) & 0x80) == 0,
             "hub: LED A on once host layer is ready")
 
     r = exchange(emu, (0x2F,))

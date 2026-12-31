@@ -59,8 +59,8 @@ CLR/SET/INV aliases at +0x4/+0x8/+0xC.
 
 | Pin | Stock role | Source |
 |---|---|---|
-| RA0 | LED A (D2), output, initialized high | `LATASET`/`LATACLR` toggled in factory-test blink `FUN_9d022770`; `TRISACLR` bit0 in startup |
-| RB7 | LED B (D3), output, initialized high | `LATBSET`/`LATBCLR` bit7 in factory-test blink; `TRISBCLR` bit7 in startup |
+| RA0 | **LED B (D3)**, output, initialized high (active low) | Factory-test blink toggles `LATA` bit0; hardware tests: driving RA0 low lights B |
+| RB7 | **LED A (D2)**, output, initialized high (active low) | Factory-test blink toggles `LATB` bit7; hardware tests: driving RB7 low lights A |
 | RB9 | output, driven low at boot | `TRISBCLR` bit9 in startup; purpose TBD |
 | RA4 | pulled-up input | `CNPUASET` bit4 in startup; likely button/power key |
 | RB4 | pulled-up input, also driven low by some code | `CNPUBSET` bit4 in startup; read as bit 4 of PORTB in factory test |
@@ -72,6 +72,10 @@ RB9 output low, pull-ups on RA4 and RB4.
 
 D1 (ON) is not referenced by the stock startup code seen so far; likely a
 power indicator.
+
+Note: the factory-test function toggles both RA0 and RB7, so pin-to-LED
+mapping was resolved empirically on hardware: RA0 = D3 (LED B), RB7 = D2
+(LED A), both active low.
 
 ## Board connectors (from photo)
 
@@ -112,9 +116,9 @@ power indicator.
 - **BDT/RAM layout for the open firmware:** data/bss below `0xA0004000`,
   512-byte BDT at physical `0x4000` (`0xA0004000`), stack top `0xA0007FF0`.
 - **LED behavior observed on stock:** A steady on while connected; B lights
-  while typing/moving the mouse. The open firmware drives A low (on, active
-  low assumption) when the USB host layer is ready, and drives B low for ~80 ms
-  after any HID report.
+  while typing/moving the mouse. The open firmware drives RB7 (LED A) low when
+  the USB host layer is ready, and drives RA0 (LED B) low for ~80 ms after any
+  HID report.
 - **M2 implementation notes:** real RA1 ADB HAL with SRQ support; one-level
   USB hub support (Launch hub + downstream Launch keyboard/mouse, hotplug);
   emulator tests cover all of this. Hardware validation of timing/hub/VBUS

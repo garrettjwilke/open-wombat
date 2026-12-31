@@ -23,8 +23,8 @@ def boot(device):
                        max_chunks=80, instructions=100000)
     require(ok, "firmware enumerates %s and sets boot protocol" % device.name)
     require(emu.mac.cmds == [], "no unexpected ADB state")
-    # LED A (RA0) is driven low when the host layer is ready.
-    require((emu.gpio.get(0x1F886030, 1) & 1) == 0,
+    # LED A (RB7) is driven low when the host layer is ready.
+    require((emu.gpio.get(0x1F886130, 0) & 0x80) == 0,
             "LED A on when USB host is ready")
     return emu
 
