@@ -185,7 +185,7 @@ static void add_button(hid_report_map_t *map, uint32_t usage, uint32_t bit,
 
 static void add_kbd_field(hid_report_map_t *map, int *nkbd, uint32_t bit,
                           uint32_t size, uint32_t count, uint8_t flags,
-                          uint32_t umin, uint32_t umax)
+                          uint32_t umin, uint32_t umax, int32_t logical_min)
 {
     if (*nkbd >= HID_KBD_MAX_FIELDS || count == 0)
         return;
@@ -194,6 +194,7 @@ static void add_kbd_field(hid_report_map_t *map, int *nkbd, uint32_t bit,
     f->usage_min = (uint16_t)(umin & 0xFFFFu);
     f->usage_max = (uint16_t)(umax & 0xFFFFu);
     f->count = (uint16_t)count;
+    f->logical_min = clamp16(logical_min);
     f->size = (uint8_t)size;
     f->flags = flags;
 }
@@ -271,7 +272,8 @@ int hid_parse_report_descriptor(const uint8_t *desc, int len,
                                         u1 = u0;
                                     add_kbd_field(map, &nkbd, start, size,
                                                   count, HID_KBD_FIELD_VAR,
-                                                  u0, u1);
+                                                  u0, u1,
+                                                  st.g.logical_min);
                                     if (!have_kbd_id) {
                                         kbd_id = st.g.report_id;
                                         have_kbd_id = 1;
@@ -331,7 +333,8 @@ int hid_parse_report_descriptor(const uint8_t *desc, int len,
                                         u1 = b;
                                 }
                                 add_kbd_field(map, &nkbd, start, size, count,
-                                              HID_KBD_FIELD_ARRAY, u0, u1);
+                                              HID_KBD_FIELD_ARRAY, u0, u1,
+                                              st.g.logical_min);
                                 if (!have_kbd_id) {
                                     kbd_id = st.g.report_id;
                                     have_kbd_id = 1;
@@ -470,6 +473,64 @@ int hid_decode_mouse_report(const hid_report_map_t *map, const uint8_t *report,
             uint32_t bit = (uint32_t)br->bitpos + i * br->size;
             if (read_bits(report, len, bit, br->size, 0))
                 out->buttons |= (1u << (num - 1));
+        }
+    }
+    return 1;
+}
+
+int hid_decode_keyboard_report(const hid_report_map_t *map,
+                               const uint8_t *report, int len,
+                               uint8_t *mods_out, uint8_t keys_bitmap[16])
+{
+    *mods_out = 0;
+    memset(keys_bitmap, 0, 16);
+    if (!map->valid || map->kind != HID_KIND_KEYBOARD)
+        return 0;
+    if (map->report_id) {
+        if (len < 1 || report[0] != map->report_id)
+            return 0;
+    }
+    /* Find the keyboard fields stored in the union. The parser did not keep
+     * a separate field count; scan the JSON-free fixed slots using flags==0
+     * as empty. add_kbd_field fills slots from zero sequentially. */
+    for (int fi = 0; fi < HID_KBD_MAX_FIELDS; fi++) {
+        const hid_kbd_field_t *f = &map->u.kbd[fi];
+        if (f->flags == 0 && f->count == 0)
+            continue;
+        if (f->flags & HID_KBD_FIELD_VAR) {
+            uint32_t count = f->count;
+            if (count > 256)
+                count = 256;
+            for (uint32_t i = 0; i < count; i++) {
+                uint32_t bit = (uint32_t)f->bitpos + i * f->size;
+                if (!read_bits(report, len, bit, f->size, 0))
+                    continue;
+                uint32_t usage = (uint32_t)f->usage_min + i;
+                if (usage >= 0xE0 && usage <= 0xE7)
+                    *mods_out |= (uint8_t)(1u << (usage - 0xE0));
+                else if (usage < 128)
+                    keys_bitmap[usage >> 3] |= (uint8_t)(1u << (usage & 7));
+            }
+        } else {
+            uint32_t count = f->count;
+            if (count > 64)
+                count = 64;
+            for (uint32_t i = 0; i < count; i++) {
+                uint32_t bit = (uint32_t)f->bitpos + i * f->size;
+                int32_t val = read_bits(report, len, bit, f->size, 0);
+                if (val == 0)
+                    continue;
+                int32_t usage = (int32_t)f->usage_min +
+                                (val - f->logical_min);
+                if (usage < (int32_t)f->usage_min ||
+                    usage > (int32_t)f->usage_max || usage > 0xFF)
+                    continue;
+                uint32_t u = (uint32_t)usage;
+                if (u >= 0xE0 && u <= 0xE7)
+                    *mods_out |= (uint8_t)(1u << (u - 0xE0));
+                else if (u < 128)
+                    keys_bitmap[u >> 3] |= (uint8_t)(1u << (u & 7));
+            }
         }
     }
     return 1;

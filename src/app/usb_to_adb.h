@@ -21,6 +21,8 @@ void app_hid_detached(uint8_t id);
 
 void app_usb_poll(void);
 void app_on_keyboard_report(uint8_t id, uint8_t mods, const uint8_t *keys);
+void app_on_keyboard_bitmap(uint8_t id, uint8_t mods,
+                            const uint8_t keys_bitmap[16]);
 void app_on_mouse_report(uint8_t id, uint8_t buttons, int dx, int dy,
                          int wheel);
 

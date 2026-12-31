@@ -104,11 +104,13 @@ Host-mode facts relied on:
 - Other HID interfaces (class 3, subclass 0 or protocol 0) become report-mode
   candidates. The HID descriptor's `wDescriptorLength` (type 0x21) is used to
   fetch the report descriptor (GET_DESCRIPTOR 0x2200) after SET_CONFIGURATION.
-  `hid_parse_mouse_descriptor()` scans it for Generic Desktop X/Y/Wheel
-  (usages 0x30/0x31/0x38) and Button-page bits (usages 1..8), handling report
-  sizes/counts, signed/relative fields, report IDs, and bit offsets. Matching
-  interfaces are added as report-protocol mice and polled with the decoded
-  report (up to 64-byte reports). Non-boot keyboards are not parsed yet.
+  `hid_parse_report_descriptor()` classifies application collections
+  (keyboard/mouse/gamepad) and extracts compact field maps, handling report
+  IDs, push/pop global state, usage lists/ranges, arrays, and bit offsets.
+  Report-protocol mice decode X/Y/Wheel and button ranges; report-protocol
+  keyboards decode modifier fields plus key arrays and NKRO bitmaps into a
+  128-key bitmap used by the app (`app_on_keyboard_bitmap()`). The corpus test
+  parses all descriptors in `tests/usb-hid-device-report-corpus`.
 - Up to 8 HID interfaces are tracked (keyboard or mouse slots). Each slot has
   its own held-key state and data toggle; callbacks pass the slot index so the
   app can combine multiple keyboards/mice.

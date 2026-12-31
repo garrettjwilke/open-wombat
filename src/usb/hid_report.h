@@ -46,6 +46,7 @@ typedef struct {
     uint16_t usage_min;
     uint16_t usage_max;
     uint16_t count;
+    int16_t logical_min;
     uint8_t size;
     uint8_t flags;
 } hid_kbd_field_t;
@@ -89,5 +90,12 @@ int hid_parse_report_descriptor(const uint8_t *desc, int len,
 /* Decode one mouse input report using a parsed map. Returns 1 on success. */
 int hid_decode_mouse_report(const hid_report_map_t *map, const uint8_t *report,
                             int len, hid_mouse_report_t *out);
+
+/* Decode one keyboard input report into the USB boot-style modifier byte and
+ * a 16-byte bitmap of pressed keyboard usages 0..127 (modifier usages
+ * 0xE0..0xE7 are moved into *mods_out). Returns 1 on success. */
+int hid_decode_keyboard_report(const hid_report_map_t *map, const uint8_t *report,
+                               int len, uint8_t *mods_out,
+                               uint8_t keys_bitmap[16]);
 
 #endif

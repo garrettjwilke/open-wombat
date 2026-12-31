@@ -32,8 +32,8 @@ typedef struct {
     uint8_t active;
     uint8_t protocol;      /* APP_PROTO_* */
     uint8_t mods;          /* last USB boot keyboard modifier byte */
-    uint8_t keys[6];       /* last USB boot keyboard key usages */
-    uint8_t suppressed[6]; /* per-key: intercepted by a hotkey, no ADB event */
+    uint8_t keys[16];      /* bitmap of held keyboard usages 0..127 */
+    uint8_t suppressed[16];/* per-usage: intercepted by hotkey/menu */
     uint8_t buttons;       /* last mouse buttons (bit0..3) */
 } hid_state_t;
 
@@ -95,24 +95,6 @@ static void adb_key_release(uint8_t code)
         key_refs[code]--;
     if (key_refs[code] == 0)
         adb_kbd_push_event((uint8_t)(0x80u | code));
-}
-
-static int key_in(const uint8_t *keys, uint8_t key)
-{
-    for (int i = 0; i < 6; i++) {
-        if (keys[i] == key)
-            return 1;
-    }
-    return 0;
-}
-
-static int key_index(const uint8_t *keys, uint8_t key)
-{
-    for (int i = 0; i < 6; i++) {
-        if (keys[i] == key)
-            return i;
-    }
-    return -1;
 }
 
 static int chord_active(uint8_t mods)
@@ -300,7 +282,7 @@ void app_usb_to_adb_init(void)
         devs[i].protocol = 0;
         devs[i].mods = 0;
         devs[i].buttons = 0;
-        for (int k = 0; k < 6; k++) {
+        for (int k = 0; k < 16; k++) {
             devs[i].keys[k] = 0;
             devs[i].suppressed[k] = 0;
         }
@@ -410,7 +392,7 @@ void app_hid_attached(uint8_t id, uint8_t protocol)
     devs[id].protocol = protocol;
     devs[id].mods = 0;
     devs[id].buttons = 0;
-    for (int k = 0; k < 6; k++) {
+    for (int k = 0; k < 16; k++) {
         devs[id].keys[k] = 0;
         devs[id].suppressed[k] = 0;
     }
@@ -424,14 +406,18 @@ void app_hid_detached(uint8_t id)
     uint8_t old_comb = combined_mods();
 
     if (devs[id].protocol == APP_PROTO_KEYBOARD) {
-        for (int k = 0; k < 6; k++) {
-            uint8_t key = devs[id].keys[k];
-            if (key != 0 && !devs[id].suppressed[k]) {
-                uint8_t code = keymap_usb_to_adb(key);
-                adb_key_release(code);
+        for (int b = 0; b < 16; b++) {
+            for (int bit = 0; bit < 8; bit++) {
+                uint8_t mask = (uint8_t)(1u << bit);
+                if ((devs[id].keys[b] & mask) &&
+                    !(devs[id].suppressed[b] & mask)) {
+                    uint8_t code =
+                        keymap_usb_to_adb((uint8_t)(b * 8 + bit));
+                    adb_key_release(code);
+                }
             }
-            devs[id].keys[k] = 0;
-            devs[id].suppressed[k] = 0;
+            devs[id].keys[b] = 0;
+            devs[id].suppressed[b] = 0;
         }
         devs[id].mods = 0;
         devs[id].active = 0;
@@ -447,6 +433,20 @@ void app_hid_detached(uint8_t id)
 
 void app_on_keyboard_report(uint8_t id, uint8_t mods, const uint8_t *keys)
 {
+    uint8_t bitmap[16];
+    for (int i = 0; i < 16; i++)
+        bitmap[i] = 0;
+    for (int i = 0; i < 6; i++) {
+        uint8_t k = keys[i];
+        if (k != 0 && k < 128)
+            bitmap[k >> 3] |= (uint8_t)(1u << (k & 7));
+    }
+    app_on_keyboard_bitmap(id, mods, bitmap);
+}
+
+void app_on_keyboard_bitmap(uint8_t id, uint8_t mods,
+                            const uint8_t keys_bitmap[16])
+{
     if (id >= APP_MAX_HID)
         return;
     if (!devs[id].active || devs[id].protocol != APP_PROTO_KEYBOARD)
@@ -456,39 +456,45 @@ void app_on_keyboard_report(uint8_t id, uint8_t mods, const uint8_t *keys)
     devs[id].mods = mods;
     uint8_t new_comb = combined_mods();
 
+    uint8_t new_supp[16];
     /* Released keys first (skip keys that were intercepted by a hotkey). */
-    for (int i = 0; i < 6; i++) {
-        uint8_t k = devs[id].keys[i];
-        if (k != 0 && !key_in(keys, k) && !devs[id].suppressed[i])
-            adb_key_release(keymap_usb_to_adb(k));
-    }
-
-    uint8_t new_supp[6] = {0, 0, 0, 0, 0, 0};
-    for (int i = 0; i < 6; i++) {
-        uint8_t k = keys[i];
-        if (k == 0)
-            continue;
-        int old_idx = key_index(devs[id].keys, k);
-        if (old_idx >= 0) {
-            new_supp[i] = devs[id].suppressed[old_idx];
-        } else if (prefs_menu_active()) {
-            prefs_menu_key(new_comb, k);
-            new_supp[i] = 1;       /* consumed by the preferences menu */
-        } else if (handle_hotkey(new_comb, k)) {
-            new_supp[i] = 1;       /* consumed; no ADB event for this key */
-        } else {
-            adb_key_press(keymap_usb_to_adb(k));
+    for (int b = 0; b < 16; b++) {
+        uint8_t released = (uint8_t)(devs[id].keys[b] & ~keys_bitmap[b]);
+        new_supp[b] = (uint8_t)(devs[id].suppressed[b] & keys_bitmap[b]);
+        for (int bit = 0; bit < 8; bit++) {
+            uint8_t mask = (uint8_t)(1u << bit);
+            if ((released & mask) && !(devs[id].suppressed[b] & mask)) {
+                uint8_t usage = (uint8_t)(b * 8 + bit);
+                adb_key_release(keymap_usb_to_adb(usage));
+            }
         }
     }
-    for (int i = 0; i < 6; i++) {
-        devs[id].keys[i] = keys[i];
-        devs[id].suppressed[i] = new_supp[i];
+
+    for (int b = 0; b < 16; b++) {
+        uint8_t pressed = (uint8_t)(keys_bitmap[b] & ~devs[id].keys[b]);
+        for (int bit = 0; bit < 8; bit++) {
+            uint8_t mask = (uint8_t)(1u << bit);
+            if (!(pressed & mask))
+                continue;
+            uint8_t usage = (uint8_t)(b * 8 + bit);
+            if (prefs_menu_active()) {
+                prefs_menu_key(new_comb, usage);
+                new_supp[b] |= mask;
+            } else if (handle_hotkey(new_comb, usage)) {
+                new_supp[b] |= mask;
+            } else {
+                adb_key_press(keymap_usb_to_adb(usage));
+            }
+        }
+    }
+    for (int b = 0; b < 16; b++) {
+        devs[id].keys[b] = keys_bitmap[b];
+        devs[id].suppressed[b] = new_supp[b];
     }
 
     update_modifiers(old_comb, new_comb);
     activity = 1;
 }
-
 void app_on_mouse_report(uint8_t id, uint8_t buttons, int dx, int dy,
                          int wheel)
 {

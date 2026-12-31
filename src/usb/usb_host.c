@@ -35,6 +35,7 @@
 
 #define HID_MODE_BOOT 0
 #define HID_MODE_REPORT_MOUSE 1
+#define HID_MODE_REPORT_KEYBOARD 2
 
 typedef struct {
     uint8_t present;
@@ -487,8 +488,20 @@ static int enumerate_device(uint8_t new_addr, int allow_hub, int low_speed)
         (void)ctrl_out(new_addr, mps, low_speed, 0x21, 0x0A, 0, hids[i].iface, 0, 0);
     }
 
+    /* Prefer a boot keyboard over extra report-protocol keyboard collections
+     * on composite devices (e.g. the Launch's shared media/keyboard HID). */
+    int has_boot_keyboard = 0;
+    for (int i = 0; i < MAX_HID_IFACES; i++) {
+        if (hids[i].present && hids[i].addr == new_addr &&
+            hids[i].protocol == HID_PROTO_KEYBOARD &&
+            hids[i].mode == HID_MODE_BOOT) {
+            has_boot_keyboard = 1;
+            break;
+        }
+    }
+
     /* Non-boot HID interfaces: fetch the report descriptor and use
-     * report-protocol mice. Other recognized kinds will be added later. */
+     * report-protocol keyboards and mice. Other kinds come later. */
     for (int i = 0; i < nrc; i++) {
         hid_report_map_t map;
         if (rc[i].report_len == 0 || rc[i].report_len > CFG_BUF_SIZE)
@@ -498,10 +511,20 @@ static int enumerate_device(uint8_t new_addr, int allow_hub, int low_speed)
             continue;
         if (!hid_parse_report_descriptor(cfg_buf, rc[i].report_len, &map))
             continue;
-        if (map.kind != HID_KIND_MOUSE)
+        uint8_t proto, mode;
+        if (map.kind == HID_KIND_MOUSE) {
+            proto = HID_PROTO_MOUSE;
+            mode = HID_MODE_REPORT_MOUSE;
+        } else if (map.kind == HID_KIND_KEYBOARD) {
+            if (has_boot_keyboard)
+                continue;
+            proto = HID_PROTO_KEYBOARD;
+            mode = HID_MODE_REPORT_KEYBOARD;
+        } else {
             continue;
-        if (hid_add(new_addr, rc[i].iface, HID_PROTO_MOUSE, rc[i].ep_in,
-                    rc[i].mps, HID_MODE_REPORT_MOUSE, &map) != 0)
+        }
+        if (hid_add(new_addr, rc[i].iface, proto, rc[i].ep_in,
+                    rc[i].mps, mode, &map) != 0)
             goto fail;
         (void)ctrl_out(new_addr, mps, low_speed, 0x21, 0x0B, 1, rc[i].iface,
                        0, 0);   /* SET_PROTOCOL(report) */
@@ -605,6 +628,12 @@ void usb_host_task(void)
             if (hid_decode_mouse_report(&hids[i].map, buf, got, &mr))
                 app_on_mouse_report((uint8_t)i, (uint8_t)mr.buttons,
                                     mr.dx, mr.dy, (int)mr.wheel);
+        } else if (hids[i].mode == HID_MODE_REPORT_KEYBOARD) {
+            uint8_t mods;
+            uint8_t bitmap[16];
+            if (hid_decode_keyboard_report(&hids[i].map, buf, got, &mods,
+                                           bitmap))
+                app_on_keyboard_bitmap((uint8_t)i, mods, bitmap);
         } else if (hids[i].protocol == HID_PROTO_KEYBOARD) {
             if (got >= 8) {
                 uint8_t keys[6];

@@ -59,6 +59,30 @@ static const uint8_t desc_not_mouse[] = {
     0xC0
 };
 
+
+/* Boot-style keyboard with modifier bits and a 6-key usage array. */
+static const uint8_t desc_keyboard[] = {
+    0x05, 0x01, 0x09, 0x06, 0xA1, 0x01,
+    0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7,
+    0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
+    0x95, 0x01, 0x75, 0x08, 0x81, 0x01,
+    0x95, 0x05, 0x75, 0x01, 0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x91, 0x02,
+    0x95, 0x01, 0x75, 0x03, 0x91, 0x01,
+    0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x65,
+    0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00,
+    0xC0
+};
+
+/* NKRO keyboard: modifier bits plus 160-bit usage bitmap (usages 0..0x9F). */
+static const uint8_t desc_keyboard_nkro[] = {
+    0x05, 0x01, 0x09, 0x06, 0xA1, 0x01,
+    0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7,
+    0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
+    0x05, 0x07, 0x19, 0x00, 0x2A, 0x9F, 0x00,
+    0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0xA0, 0x81, 0x02,
+    0xC0
+};
+
 int main(void)
 {
     hid_report_map_t map;
@@ -107,6 +131,40 @@ int main(void)
                                        sizeof(desc_not_mouse), &map));
     assert(map.valid && map.kind == HID_KIND_KEYBOARD);
     assert(!hid_decode_mouse_report(&map, r1, sizeof(r1), &rep));
+
+    {
+        uint8_t mods;
+        uint8_t bitmap[16];
+        assert(hid_parse_report_descriptor(desc_keyboard,
+                                           sizeof(desc_keyboard), &map));
+        assert(map.valid && map.kind == HID_KIND_KEYBOARD);
+
+        uint8_t k1[8] = {0x02, 0x00, 0x04, 0x05, 0, 0, 0, 0};
+        assert(hid_decode_keyboard_report(&map, k1, sizeof(k1), &mods,
+                                          bitmap));
+        assert(mods == 0x02);                    /* left shift */
+        assert((bitmap[0] & 0x30) == 0x30);      /* usages 4 and 5 */
+        assert((bitmap[0] & ~0x30) == 0);
+
+        uint8_t k2[8] = {0x00, 0x00, 0x04, 0x04, 0, 0, 0, 0};
+        assert(hid_decode_keyboard_report(&map, k2, sizeof(k2), &mods,
+                                          bitmap));
+        assert(mods == 0x00 && (bitmap[0] & 0x10));
+
+        assert(hid_parse_report_descriptor(desc_keyboard_nkro,
+                                           sizeof(desc_keyboard_nkro), &map));
+        assert(map.valid && map.kind == HID_KIND_KEYBOARD);
+        uint8_t nk[21];
+        for (int i = 0; i < 21; i++)
+            nk[i] = 0;
+        nk[0] = 0x04;                /* left ctrl modifier */
+        nk[1 + 0] = 0x10;            /* usage 4 (offset 8 + 4 = byte1 bit4) */
+        nk[1 + 11] = 0x01;           /* usage 0x5C? (offset 8 + 0x5C) */
+        assert(hid_decode_keyboard_report(&map, nk, sizeof(nk), &mods,
+                                          bitmap));
+        assert(mods == 0x04);
+        assert((bitmap[0] & 0x10) != 0);
+    }
 
     puts("HID report parser tests passed");
     return 0;
