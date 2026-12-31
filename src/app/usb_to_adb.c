@@ -20,6 +20,32 @@ void app_usb_to_adb_init(void)
     activity = 0;
 }
 
+/* Called when a USB HID device goes away: synthesize release events so the
+ * Mac does not keep stuck keys/buttons. */
+void app_usb_disconnected(void)
+{
+    for (int bit = 0; bit < 8; bit++) {
+        if (prev_mods & (1u << bit)) {
+            uint8_t code = keymap_modifier_keycode(bit);
+            if (code != ADB_KEY_NONE)
+                adb_kbd_push_event((uint8_t)(0x80u | code));
+        }
+    }
+    for (int i = 0; i < 6; i++) {
+        uint8_t k = prev_keys[i];
+        if (k != 0) {
+            uint8_t code = keymap_usb_to_adb(k);
+            if (code != ADB_KEY_NONE)
+                adb_kbd_push_event((uint8_t)(0x80u | code));
+        }
+        prev_keys[i] = 0;
+    }
+    prev_mods = 0;
+    adb_kbd_set_modifiers(0);
+    adb_mouse_add(0, 0, 0);   /* release left button if it was held */
+    activity = 0;
+}
+
 int app_take_activity(void)
 {
     if (!activity)

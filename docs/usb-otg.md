@@ -81,10 +81,21 @@ Host-mode facts relied on:
   are not explicitly detected yet. The hardware-verified mouse
   (Razer DeathAdder Elite) is full-speed, so the low-speed path is
   emulator-tested but not hardware-verified.
-- A 500 ms periodic port rescan of ports without an assigned device catches
-  ports that the Launch hub enables after its own startup. Do not rewrite
-  U1ADDR inside every token; doing so broke keyboard traffic on hardware.
-  U1ADDR is set by the callers before each transfer instead.
+- A 500 ms periodic port rescan polls hub ports: unplugged devices are freed,
+  newly connected ports (`port_addr == 0`) are reset and enumerated, and
+  already-connected enumerated ports are left untouched. This catches ports
+  that the Launch hub enables after its own startup. Do not rewrite U1ADDR
+  inside every token; doing so broke keyboard traffic on hardware. U1ADDR is
+  set by the callers before each transfer instead.
+- Root-port detach: `U1IR.DETACHIF` is polled while ready. On detach all HID
+  interfaces, hubs and USB addresses are cleared and the host enters its
+  port-reset/enumerate retry loop (`usb_host_stage() == 1`) until the device
+  comes back, so unplugging and replugging the Launch's USB cable recovers
+  without resetting the Wombat.
+- Disconnect release: when an HID interface goes away (root detach or hub
+  port removal), `app_usb_disconnected()` queues ADB release events for any
+  held keys/modifiers and releases the mouse button so the Mac does not keep
+  stuck input.
 
 ## Emulator harness
 

@@ -27,10 +27,11 @@ built-in hub, both the Launch keyboard and the mouse work on an ADB Mac. LED A
 is steady on, LED B pulses on activity, and the real RA1 ADB transport and hub
 code work. `c3858d0` is tagged `m2-hardware-verified`.
 
-Post-verification HEAD (`97423d3`) only hardens the periodic hub rescan so it
-does not touch already-enumerated ports; that change is emulator-tested but
-has not been flashed on hardware yet. Rebuild `c3858d0` with
-`git checkout c3858d0` if you want the exact hardware-verified binary.
+Post-verification commits add USB hotplug recovery (root detach/reattach via
+`U1IR.DETACHIF`, hub port rescan for unplug/replug, and release events for
+keys/buttons held when a device disappears). They are emulator-tested but not
+yet flashed on hardware. Rebuild `c3858d0` with `git checkout c3858d0` if you
+want the exact hardware-verified M2 binary.
 
 ## Build
 

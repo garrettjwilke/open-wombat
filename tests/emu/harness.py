@@ -671,6 +671,15 @@ class WombatEmu:
 
         finish(PID_ACK, count)
 
+    # ---- simulated root-port hotplug ----
+    def detach_root(self):
+        self.root = None
+        self.ir |= INT_DETACH
+
+    def attach_root(self, root):
+        self.root = root
+        self.ir |= INT_ATTACH
+
     # ---- execution ----
     def run(self, instructions=100000):
         if self.dead:

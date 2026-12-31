@@ -107,9 +107,13 @@ static uint8_t alloc_addr(void)
 
 static void remove_addr(uint8_t addr)
 {
+    int removed_hid = 0;
+
     for (int i = 0; i < MAX_HID_IFACES; i++) {
-        if (hids[i].present && hids[i].addr == addr)
+        if (hids[i].present && hids[i].addr == addr) {
             hids[i].present = 0;
+            removed_hid = 1;
+        }
     }
     for (int i = 0; i < MAX_HUBS; i++) {
         if (hubs[i].active && hubs[i].addr == addr)
@@ -120,6 +124,8 @@ static void remove_addr(uint8_t addr)
         dev_mps[addr] = 0;
         addr_ls[addr] = 0;
     }
+    if (removed_hid)
+        app_usb_disconnected();
 }
 
 /* ---- HID interface bookkeeping ---- */
@@ -255,6 +261,14 @@ static void hub_service_port(hub_t *h, uint8_t port)
         return;
     }
 
+    /* A connect-change on an already known port means a quick replug
+     * happened between polls; reset and enumerate it again. */
+    if (old && (ch & 0x0001)) {
+        remove_addr(old);
+        h->port_addr[port - 1] = 0;
+        old = 0;
+    }
+
     if (old == 0) {
         hub_clear_feature(h, HUB_FEATURE_C_PORT_CONNECTION, port);
         hub_clear_feature(h, HUB_FEATURE_C_PORT_RESET, port);
@@ -286,6 +300,30 @@ static void hub_service_port(hub_t *h, uint8_t port)
             hub_clear_feature(h, HUB_FEATURE_C_PORT_CONNECTION, port);
         if (ch & 0x0010)
             hub_clear_feature(h, HUB_FEATURE_C_PORT_RESET, port);
+    }
+}
+
+/* Periodic poll: detect unplugged devices and enumerate newly connected ones
+ * without disturbing already-enumerated devices on other ports. */
+static void hub_rescan_port(hub_t *h, uint8_t port)
+{
+    uint16_t st = 0, ch = 0;
+    if (port == 0 || port > h->nports)
+        return;
+    if (hub_get_status(h, port, &st, &ch) != 0)
+        return;
+    uint8_t old = h->port_addr[port - 1];
+    if (!(st & 0x0001)) {
+        if (old) {
+            remove_addr(old);
+            h->port_addr[port - 1] = 0;
+        }
+        if (ch & 0x0011)
+            hub_clear_feature(h, HUB_FEATURE_C_PORT_CONNECTION, port);
+        if (ch & 0x0010)
+            hub_clear_feature(h, HUB_FEATURE_C_PORT_RESET, port);
+    } else if (old == 0) {
+        hub_service_port(h, port);
     }
 }
 
@@ -442,8 +480,36 @@ void usb_host_init(void)
     usb_otg_init();
 }
 
+static void host_clear_all(void)
+{
+    int removed_hid = 0;
+    for (int i = 0; i < MAX_HID_IFACES; i++) {
+        if (hids[i].present)
+            removed_hid = 1;
+        hids[i].present = 0;
+    }
+    for (int i = 0; i < MAX_HUBS; i++)
+        hubs[i].active = 0;
+    for (int i = 0; i < MAX_ADDR; i++) {
+        addr_used[i] = 0;
+        dev_mps[i] = 0;
+        addr_ls[i] = 0;
+    }
+    addr_used[1] = 1;
+    host_ready = 0;
+    host_state = 1;             /* retry reset/enumeration until it returns */
+    if (removed_hid)
+        app_usb_disconnected();
+}
+
 void usb_host_task(void)
 {
+    if (host_ready && usb_otg_detach_pending()) {
+        usb_otg_clear_detach();
+        host_clear_all();
+        return;
+    }
+
     if (!host_ready) {
         if (host_state == 0) {
             if (!usb_otg_attach_pending())
@@ -505,10 +571,8 @@ void usb_host_task(void)
             hub_t *h = &hubs[i];
             if (!h->active)
                 continue;
-            for (uint8_t p = 1; p <= h->nports; p++) {
-                if (h->port_addr[p - 1] == 0)
-                    hub_service_port(h, p);
-            }
+            for (uint8_t p = 1; p <= h->nports; p++)
+                hub_rescan_port(h, p);
         }
     }
 }

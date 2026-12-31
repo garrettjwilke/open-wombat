@@ -107,10 +107,51 @@ def test_unplug_replug():
     require(r == [(0x2C, b"\x00\xff")], "replug: Launch keyboard still works")
 
 
+def test_root_detach_reattach():
+    kbd = h.make_launch_device("midi")
+    mouse = h.make_mouse_device()
+    emu, hub, ok = boot_hub({1: kbd, 2: mouse})
+    require(ok, "root replug: initial Launch and mouse enumerate")
+
+    # Hold a key, then pull the USB cable to the Wombat.
+    kbd.queue_report(1, h.kbd_report(0, [0x04]))     # 'a' held
+    emu.run_chunks(1, instructions=100000)
+    r = exchange(emu, (0x2C,))
+    require(r == [(0x2C, b"\x00\xff")], "root replug: key press seen before unplug")
+
+    emu.detach_root()
+    emu.run_chunks(2, instructions=100000)
+    r = exchange(emu, (0x2C,))
+    require(r == [(0x2C, b"\x80\xff")],
+            "root replug: unplug synthesizes a key release")
+
+    # Plug a fresh Launch + mouse back in; firmware must re-enumerate itself.
+    kbd2 = h.make_launch_device("midi")
+    mouse2 = h.make_mouse_device()
+    hub2 = h.HubDevice({1: kbd2, 2: mouse2}, nports=4)
+    emu.attach_root(hub2)
+    ok = emu.run_until(
+        lambda: kbd2.configured == 1 and mouse2.configured == 1 and
+        kbd2.proto == 0 and mouse2.proto == 0,
+        max_chunks=120, instructions=100000)
+    require(ok, "root replug: firmware re-enumerates Launch and mouse")
+
+    mouse2.queue_report(1, h.mouse_report(0, 4, -2))
+    emu.run_chunks(1, instructions=100000)
+    r = exchange(emu, (0x3C,))
+    require(r == [(0x3C, b"\xfe\x04")], "root replug: mouse works after replug")
+
+    kbd2.queue_report(1, h.kbd_report(0, [0x19]))    # 'v'
+    emu.run_chunks(1, instructions=100000)
+    r = exchange(emu, (0x2C,))
+    require(r == [(0x2C, b"\x09\xff")], "root replug: keyboard works after replug")
+
+
 def main():
     test_launch_and_mouse_via_hub()
     test_hotplug_mouse()
     test_unplug_replug()
+    test_root_detach_reattach()
     print("M2 emulator tests passed")
     return 0
 

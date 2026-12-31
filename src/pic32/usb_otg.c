@@ -135,6 +135,16 @@ void usb_otg_clear_attach(void)
     U1IR = INT_ATTACH;
 }
 
+int usb_otg_detach_pending(void)
+{
+    return (U1IR & INT_DETACH) != 0;
+}
+
+void usb_otg_clear_detach(void)
+{
+    U1IR = INT_DETACH;
+}
+
 void usb_otg_init(void)
 {
     U1IE = 0;
