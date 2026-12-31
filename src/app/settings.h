@@ -15,11 +15,15 @@
 #ifndef SETTINGS_DEFAULT_SCROLL_MODE
 #define SETTINGS_DEFAULT_SCROLL_MODE APP_SCROLL_ARROWS
 #endif
+#ifndef SETTINGS_DEFAULT_HOST_CONFIGURED
+#define SETTINGS_DEFAULT_HOST_CONFIGURED 0
+#endif
 
 typedef struct {
     uint8_t right_click_mode;
     uint8_t mouse_scale;
     uint8_t scroll_mode;
+    uint8_t host_configured;
 } settings_t;
 
 void settings_defaults(settings_t *s);

@@ -78,6 +78,17 @@ The Wombat acts as an ADB device when converting USB peripherals to ADB.
   device class 1 (mouse), button count 4. `Talk reg1` returns no data for
   handler 1. The 8-byte reply is what Apple's ADB Manager / AppleADBMouse
   checks before accepting a handler-4 extended mouse.
+- **Reg 2 (handler 0x77 only, host configuration protocol v1):** 2 bytes:
+  byte 0 bits 7..4 = protocol version (1), bit 0 = right-click mode
+  (0 = Ctrl+left, 1 = real right button), bit 1 = scroll mode
+  (0 = arrow keys, 1 = true wheel), bit 2 = host configured; byte 1 = mouse
+  scale (1..16). `Talk reg2` returns the current settings. `Listen reg2`
+  validates the version and scale, applies the settings live (the host must
+  then read them back if it wants confirmation), sets host_configured, and
+  schedules a flash save. A smart host such as crisp OS selects handler 0x77,
+  reads reg 2, and turns on true-wheel mode once when host_configured is 0;
+  later explicit choices in the host GUI (including arrow-key mode) persist
+  and are not overridden on the next boot.
 - **Reg 3:** status/handler ID.
 
 ## USB HID mapping (`src/app/keymap.c`)
@@ -185,13 +196,14 @@ The Wombat acts as an ADB device when converting USB peripherals to ADB.
     Keypad 1/2/3/0 also work.
 - **Saved settings:** `src/app/settings.c` reads/writes a 16-byte blob at
   physical `0x1D03F800` (first 1 KB page of the stock preferences area):
-  magic `0x4F574234`, version 2, size 16, `right_click_mode` (byte 8),
-  `mouse_scale` (byte 9), `scroll_mode` (byte 10), reserved (byte 11), CRC32
-  over the first 12 bytes (bytes 12..15). Erased/corrupt/invalid data loads
-  compile-time defaults (`SETTINGS_DEFAULT_*` in `src/app/settings.h`:
-  Ctrl+left, 1x, arrow-key scroll). Version 1 blobs from the earlier M4 build
-  still load with the default scroll mode. Saving erases the 1 KB page and
-  programs the blob as four words through the PIC32 flash controller
-  (`src/pic32/flash.c`), then verifies readback. Stock firmware preferences
-  in that page are replaced; stock should treat the area as invalid and reset
-  its own preferences.
+  magic `0x4F574234`, version 3, size 16, `right_click_mode` (byte 8),
+  `mouse_scale` (byte 9), `scroll_mode` (byte 10), `host_configured`
+  (byte 11), CRC32 over the first 12 bytes (bytes 12..15). Erased/corrupt/
+  invalid data loads compile-time defaults (`SETTINGS_DEFAULT_*` in
+  `src/app/settings.h`: Ctrl+left, 1x, arrow-key scroll, host_configured 0).
+  Version 1 and 2 blobs from earlier builds still load (v1 defaults scroll
+  mode and host_configured; v2 defaults host_configured). Saving erases the
+  1 KB page and programs the blob as four words through the PIC32 flash
+  controller (`src/pic32/flash.c`), then verifies readback. Stock firmware
+  preferences in that page are replaced; stock should treat the area as
+  invalid and reset its own preferences.

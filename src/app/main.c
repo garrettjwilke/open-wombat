@@ -63,6 +63,7 @@ int main(void)
     app_set_right_click_mode(cfg.right_click_mode);
     app_set_mouse_scale(cfg.mouse_scale);
     app_set_scroll_mode(cfg.scroll_mode);
+    app_set_host_configured(cfg.host_configured);
     usb_host_init();
 
     int led_a_on = 1, led_b_on = 0;
@@ -70,10 +71,25 @@ int main(void)
     uint32_t now = time_us();
     uint32_t blink_a_at = now;
     uint32_t led_b_until = 0;
+    int host_save_pending = 0;
+    uint32_t host_save_at = 0;
 
     for (;;) {
         usb_host_task();
         adb_device_poll();
+        {
+            uint8_t rc, ms, sm, hc;
+            if (adb_device_take_mouse_config(&rc, &ms, &sm, &hc)) {
+                app_set_right_click_mode(rc);
+                app_set_mouse_scale(ms);
+                app_set_scroll_mode(sm);
+                app_set_host_configured(hc);
+                /* Defer flash write briefly so the host can read back the
+                 * new settings over ADB before the main loop goes busy. */
+                host_save_pending = 1;
+                host_save_at = time_us() + 150000u;
+            }
+        }
         app_usb_poll();
 
         if (app_take_settings_changed()) {
@@ -81,7 +97,18 @@ int main(void)
             s.right_click_mode = app_right_click_mode();
             s.mouse_scale = (uint8_t)app_get_mouse_scale();
             s.scroll_mode = app_get_scroll_mode();
+            s.host_configured = app_host_configured();
             (void)settings_save(&s);
+            host_save_pending = 0;
+        }
+        if (host_save_pending && (int32_t)(time_us() - host_save_at) >= 0) {
+            settings_t s;
+            s.right_click_mode = app_right_click_mode();
+            s.mouse_scale = (uint8_t)app_get_mouse_scale();
+            s.scroll_mode = app_get_scroll_mode();
+            s.host_configured = app_host_configured();
+            (void)settings_save(&s);
+            host_save_pending = 0;
         }
 
         now = time_us();

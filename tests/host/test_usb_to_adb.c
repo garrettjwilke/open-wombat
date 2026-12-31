@@ -185,6 +185,28 @@ int main(void)
     assert(reply[0] == 0x80 && reply[1] == 0x80 && reply[2] == 0x88 &&
            reply[3] == 0x03);
 
+    /* Host GUI configuration through reg2 syncs app settings. */
+    app_set_host_configured(1);
+    app_on_mouse_report(0, 0, 0, 0, 2);
+    assert(run_cmd(0x3E, 0, 0) == 2);
+    assert(reply[0] == 0x16 && reply[1] == 1);  /* wheel|host_cfg, 1x */
+    {
+        uint8_t cfg[2] = {0x17, 4};  /* real-right, wheel, host-cfg, 4x */
+        assert(run_cmd(0x3A, cfg, 2) == -1);
+    }
+    uint8_t nrc = 9, nms = 9, nsm = 9, nhc = 9;
+    assert(adb_device_take_mouse_config(&nrc, &nms, &nsm, &nhc) == 1);
+    assert(nrc == 1 && nms == 4 && nsm == 1 && nhc == 1);
+    app_set_right_click_mode(nrc);
+    app_set_mouse_scale(nms);
+    app_set_scroll_mode(nsm);
+    app_set_host_configured(nhc);
+    assert(app_right_click_mode() == APP_RIGHT_CLICK_REAL);
+    assert(app_get_mouse_scale() == 4);
+    assert(app_get_scroll_mode() == APP_SCROLL_WHEEL);
+    assert(app_host_configured() == 1);
+    assert(run_cmd(0x3E, 0, 0) == 2 && reply[0] == 0x17 && reply[1] == 4);
+
     /* Changing right-click mode must not clobber a host-selected wheel
      * handler; an ADB reset still restores the mode default. */
     app_set_right_click_mode(APP_RIGHT_CLICK_REAL);

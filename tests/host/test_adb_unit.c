@@ -167,6 +167,31 @@ int main(void)
     adb_mouse_add_wheel(200);
     assert(run_cmd(0x3C, 0, 0) == 4 && reply[3] == 0x7F);
 
+    /* Host configuration protocol on reg2 while handler 0x77 is active. */
+    uint8_t rc = 9, sc = 9, sm = 9, hc = 9;
+    assert(adb_device_take_mouse_config(&rc, &sm, &sc, &hc) == 0);
+    assert(run_cmd(0x3E, 0, 0) == 2);
+    assert(reply[0] == 0x10 && reply[1] == 1);  /* proto 1, defaults */
+    {
+        uint8_t cfg[2] = {0x17, 3};  /* real-right, true-wheel, host-cfg, 3x */
+        assert(run_cmd(0x3A, cfg, 2) == -1);
+    }
+    assert(adb_device_take_mouse_config(&rc, &sm, &sc, &hc) == 1);
+    assert(rc == 1 && sc == 1 && sm == 3 && hc == 1);
+    assert(run_cmd(0x3E, 0, 0) == 2);
+    assert(reply[0] == 0x17 && reply[1] == 3);
+    /* Invalid scale or version is ignored. */
+    {
+        uint8_t bad[2] = {0x10, 0};
+        assert(run_cmd(0x3A, bad, 2) == -1);
+        uint8_t bad2[2] = {0x20, 4};
+        assert(run_cmd(0x3A, bad2, 2) == -1);
+    }
+    assert(adb_device_take_mouse_config(&rc, &sm, &sc, &hc) == 0);
+    assert(run_cmd(0x3E, 0, 0) == 2);
+    assert(reply[0] == 0x17 && reply[1] == 3);
+    adb_device_set_mouse_config(0, 1, 0, 0);
+
     /* Reset restores handler 1 and drops any pending wheel. */
     adb_device_reset();
     assert(run_cmd(0x3F, 0, 0) == 2 && reply[1] == 0x01);

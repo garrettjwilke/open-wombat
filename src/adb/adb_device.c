@@ -44,6 +44,11 @@
 static uint8_t kbd_addr, kbd_handler, kbd_flags;
 static uint8_t mouse_addr, mouse_handler, mouse_flags;
 static uint8_t mouse_default_handler = MOUSE_DEFAULT_HANDLER;
+static uint8_t config_right_click = 0;
+static uint8_t config_mouse_scale = 1;
+static uint8_t config_scroll_mode = 0;
+static uint8_t config_host_configured = 0;
+static uint8_t config_pending = 0;
 
 static uint8_t kbd_events[KBD_EVENT_QUEUE];
 static int kbd_ev_head, kbd_ev_count;
@@ -63,6 +68,36 @@ static void kbd_queue_clear(void)
 {
     kbd_ev_head = 0;
     kbd_ev_count = 0;
+}
+
+void adb_device_set_mouse_config(uint8_t right_click_mode, uint8_t mouse_scale,
+                                 uint8_t scroll_mode, uint8_t host_configured)
+{
+    config_right_click = right_click_mode ? 1 : 0;
+    if (mouse_scale < 1)
+        mouse_scale = 1;
+    if (mouse_scale > 16)
+        mouse_scale = 16;
+    config_mouse_scale = mouse_scale;
+    config_scroll_mode = scroll_mode ? 1 : 0;
+    config_host_configured = host_configured ? 1 : 0;
+}
+
+int adb_device_take_mouse_config(uint8_t *right_click_mode, uint8_t *mouse_scale,
+                                 uint8_t *scroll_mode, uint8_t *host_configured)
+{
+    if (!config_pending)
+        return 0;
+    config_pending = 0;
+    if (right_click_mode)
+        *right_click_mode = config_right_click;
+    if (mouse_scale)
+        *mouse_scale = config_mouse_scale;
+    if (scroll_mode)
+        *scroll_mode = config_scroll_mode;
+    if (host_configured)
+        *host_configured = config_host_configured;
+    return 1;
 }
 
 void adb_device_set_mouse_default_handler(uint8_t handler)
@@ -278,6 +313,15 @@ static int mouse_talk(int reg, uint8_t *reply)
             return 8;
         }
         return 0;
+    case REG2:
+        if (mouse_handler != ADB_MOUSE_HANDLER_WHEEL)
+            return 0;
+        reply[0] = (uint8_t)((ADB_MOUSE_CONFIG_VERSION << 4) |
+                             (config_right_click & 1u) |
+                             ((config_scroll_mode & 1u) << 1) |
+                             ((config_host_configured & 1u) << 2));
+        reply[1] = config_mouse_scale;
+        return 2;
     case REG3:
         reply[0] = (uint8_t)((mouse_flags & 0x70u) | (mouse_addr & 0x0Fu));
         reply[1] = mouse_handler;
@@ -351,6 +395,18 @@ static void adb_handle_command(uint8_t cmd)
                                     data);
                 if (mouse_handler != ADB_MOUSE_HANDLER_WHEEL)
                     mouse_wheel = 0;
+            } else if (reg == REG2 &&
+                       mouse_handler == ADB_MOUSE_HANDLER_WHEEL) {
+                uint8_t version = (uint8_t)(data[0] >> 4);
+                uint8_t scale = data[1];
+                if (version == ADB_MOUSE_CONFIG_VERSION &&
+                    scale >= 1 && scale <= 16) {
+                    config_right_click = data[0] & 1u;
+                    config_scroll_mode = (uint8_t)((data[0] >> 1) & 1u);
+                    config_host_configured = 1;
+                    config_mouse_scale = scale;
+                    config_pending = 1;
+                }
             }
         }
         if (n > 0)

@@ -46,7 +46,10 @@ cancel. It types slowly, so give it a few seconds to finish.
 The wheel can either scroll by sending arrow keys (the default, which works
 everywhere) or act as a true wheel. The true-wheel mode uses a custom ADB
 protocol and needs a matching driver on the Mac; without one, leave it in
-arrow-key mode.
+arrow-key mode. A matching host such as crisp OS detects open-wombat over ADB
+(handler 0x77) and exposes a native settings page, so no key combo or text
+editor is needed there: the page can change right-click behavior, mouse
+speed, and wheel mode directly, and the adapter saves the changes to flash.
 
 ## Build
 

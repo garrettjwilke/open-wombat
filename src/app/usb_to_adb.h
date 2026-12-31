@@ -40,6 +40,11 @@ uint8_t app_right_click_mode(void);
 void app_set_scroll_mode(uint8_t mode);
 uint8_t app_get_scroll_mode(void);
 
+/* Marks that a smart host (e.g. crisp OS) configured the wheel extension.
+ * Saved in flash so the host does not override a later explicit choice. */
+void app_set_host_configured(uint8_t on);
+uint8_t app_host_configured(void);
+
 int app_kbd_caps_led_on(void);
 
 /* Set by any USB keyboard/mouse report; the main loop drains it for LED B. */

@@ -43,12 +43,19 @@ static volatile uint8_t activity;
 static int mouse_scale = 1;
 static uint8_t right_click_mode = APP_RIGHT_CLICK_CTRL_LEFT;
 static uint8_t scroll_mode = APP_SCROLL_ARROWS;
+static uint8_t host_configured;
 static int32_t scroll_pending;      /* signed arrow ticks still to queue */
 static uint8_t synth_ctrl;          /* synthetic Control held for right click */
 static uint8_t synth_click;         /* synthetic ADB left button held */
 static uint8_t waiting_ctrl_release;
 static int ctrl_release_seq;
 static volatile uint8_t settings_changed;
+
+static void sync_adb_config(void)
+{
+    adb_device_set_mouse_config(right_click_mode, (uint8_t)mouse_scale,
+                                scroll_mode, host_configured);
+}
 
 static uint8_t combined_mods(void)
 {
@@ -305,6 +312,7 @@ void app_usb_to_adb_init(void)
     mouse_scale = 1;
     right_click_mode = APP_RIGHT_CLICK_CTRL_LEFT;
     scroll_mode = APP_SCROLL_ARROWS;
+    host_configured = 0;
     scroll_pending = 0;
     synth_ctrl = 0;
     synth_click = 0;
@@ -313,6 +321,7 @@ void app_usb_to_adb_init(void)
     prefs_menu_close();
     adb_kbd_set_modifiers(0);
     adb_mouse_add(0, 0, 0);
+    sync_adb_config();
 }
 
 void app_set_mouse_scale(int scale)
@@ -322,6 +331,7 @@ void app_set_mouse_scale(int scale)
     if (scale > 16)
         scale = 16;
     mouse_scale = scale;
+    sync_adb_config();
 }
 
 int app_get_mouse_scale(void)
@@ -349,6 +359,7 @@ void app_set_right_click_mode(uint8_t mode)
     right_click_mode = mode;
     adb_device_set_mouse_default_handler(
         mode == APP_RIGHT_CLICK_REAL ? 4 : 1);
+    sync_adb_config();
 
     synth_click = 0;
     waiting_ctrl_release = 0;
@@ -372,11 +383,23 @@ void app_set_scroll_mode(uint8_t mode)
         mode = APP_SCROLL_ARROWS;
     scroll_mode = mode;
     scroll_pending = 0;
+    sync_adb_config();
 }
 
 uint8_t app_get_scroll_mode(void)
 {
     return scroll_mode;
+}
+
+void app_set_host_configured(uint8_t on)
+{
+    host_configured = on ? 1 : 0;
+    sync_adb_config();
+}
+
+uint8_t app_host_configured(void)
+{
+    return host_configured;
 }
 
 void app_hid_attached(uint8_t id, uint8_t protocol)

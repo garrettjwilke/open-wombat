@@ -79,6 +79,7 @@ static void apply_settings(const settings_t *s)
     app_set_right_click_mode(s->right_click_mode);
     app_set_mouse_scale(s->mouse_scale);
     app_set_scroll_mode(s->scroll_mode);
+    app_set_host_configured(s->host_configured);
 }
 
 static void build_menu_text(void)
@@ -158,6 +159,7 @@ void prefs_menu_open(void)
     menu_orig.right_click_mode = app_right_click_mode();
     menu_orig.mouse_scale = (uint8_t)app_get_mouse_scale();
     menu_orig.scroll_mode = app_get_scroll_mode();
+    menu_orig.host_configured = app_host_configured();
     menu_edit = menu_orig;
     build_menu_text();
     menu_pos = 0;
@@ -236,6 +238,7 @@ void prefs_menu_key(uint8_t mods, uint8_t usage)
         menu_edit.right_click_mode = SETTINGS_DEFAULT_RIGHT_CLICK_MODE;
         menu_edit.mouse_scale = SETTINGS_DEFAULT_MOUSE_SCALE;
         menu_edit.scroll_mode = SETTINGS_DEFAULT_SCROLL_MODE;
+        menu_edit.host_configured = SETTINGS_DEFAULT_HOST_CONFIGURED;
         apply_settings(&menu_edit);
         rebuild();
         break;
@@ -262,6 +265,7 @@ void prefs_menu_key(uint8_t mods, uint8_t usage)
         menu_edit.right_click_mode = SETTINGS_DEFAULT_RIGHT_CLICK_MODE;
         menu_edit.mouse_scale = SETTINGS_DEFAULT_MOUSE_SCALE;
         menu_edit.scroll_mode = SETTINGS_DEFAULT_SCROLL_MODE;
+        menu_edit.host_configured = SETTINGS_DEFAULT_HOST_CONFIGURED;
         apply_settings(&menu_edit);
         rebuild();
         break;

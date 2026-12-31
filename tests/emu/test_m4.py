@@ -70,9 +70,9 @@ def wheel_report(emu, dev, wheel):
     emu.run_chunks(1, instructions=50000)
 
 
-def blob_bytes(mode, scale, scroll, version=2, crc=None):
+def blob_bytes(mode, scale, scroll, version=3, crc=None, host=0):
     raw = struct.pack("<IHHBBBB", 0x4F574234, version, 16, mode, scale,
-                      scroll, 0)
+                      scroll, host)
     if crc is None:
         crc = zlib.crc32(raw) & 0xFFFFFFFF
     return raw + struct.pack("<I", crc)
@@ -85,15 +85,17 @@ def read_blob(emu):
     return raw, magic, version, size, mode, scale, scroll, crc
 
 
-def check_blob(emu, mode, scale, scroll=0):
+def check_blob(emu, mode, scale, scroll=0, host=0):
     raw, magic, version, size, m, s, sc, crc = read_blob(emu)
-    require(magic == 0x4F574234 and version == 2 and size == 16,
+    require(magic == 0x4F574234 and version == 3 and size == 16,
             "settings: header magic/version/size")
     require(crc == (zlib.crc32(raw[:12]) & 0xFFFFFFFF),
             "settings: CRC32 matches")
     require(m == mode and s == scale and sc == scroll,
             "settings: saved mode=%d scale=%d scroll=%d" %
             (mode, scale, scroll))
+    hc = raw[11]
+    require(hc == host, "settings: saved host_configured=%d" % host)
 
 
 def test_invalid_settings_defaults():
@@ -350,6 +352,41 @@ def expected_menu(mode, scale, scroll):
             "123 change, return save, esc cancel\n" % (rb, scale, sw))
 
 
+def test_host_config_protocol():
+    emu, dev = boot_combo()
+    drain_kbd_events(emu)
+    exchange(emu, (0x3B, bytes([0x63, 0x77])))
+    r = exchange(emu, (0x3E,))
+    require(r == [(0x3E, b"\x10\x01")],
+            "host config: Talk reg2 reports protocol 1 defaults")
+    # Write real-right, true-wheel, host-configured, 2x via Listen reg2.
+    exchange(emu, (0x3A, bytes([0x17, 0x02])))
+    r = exchange(emu, (0x3E,))
+    require(r == [(0x3E, b"\x17\x02")],
+            "host config: Talk reg2 reads back shadow immediately")
+    for _ in range(20):
+        emu.run_chunks(1, instructions=50000)
+    check_blob(emu, mode=1, scale=2, scroll=1, host=1)
+    wheel_report(emu, dev, 1)
+    r = exchange(emu, (0x3C,))
+    require(r == [(0x3C, b"\x80\x80\x88\x01")],
+            "host config: true-wheel setting applied live")
+    raw, *_ = read_blob(emu)
+    emu2, dev2 = boot_combo(settings=raw)
+    drain_kbd_events(emu2)
+    r = exchange(emu2, (0x3F,))
+    require(r == [(0x3F, b"\x63\x04")],
+            "host config: saved right-click mode restored on reset")
+    exchange(emu2, (0x3B, bytes([0x63, 0x77])))
+    r = exchange(emu2, (0x3E,))
+    require(r == [(0x3E, b"\x17\x02")],
+            "host config: saved config restored after reboot")
+    wheel_report(emu2, dev2, 2)
+    r = exchange(emu2, (0x3C,))
+    require(r == [(0x3C, b"\x80\x80\x88\x02")],
+            "host config: saved true-wheel mode works after reboot")
+
+
 def test_prefs_menu():
     emu, dev = boot_combo()
     drain_kbd_events(emu)
@@ -445,6 +482,7 @@ def main():
     test_scroll_arrows_default()
     test_scroll_wheel_hotkey_and_persist()
     test_hotkeys_save_and_persist()
+    test_host_config_protocol()
     test_prefs_menu()
     print("M4 emulator tests passed")
     return 0
