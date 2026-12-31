@@ -12,5 +12,6 @@ int usb_host_stage(void);
 
 /* Number of active HID boot keyboard/mouse interfaces. */
 int usb_host_hid_count(void);
+int usb_host_mouse_count(void);
 
 #endif

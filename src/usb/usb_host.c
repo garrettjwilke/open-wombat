@@ -524,3 +524,13 @@ int usb_host_hid_count(void)
     }
     return n;
 }
+
+int usb_host_mouse_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_HID_IFACES; i++) {
+        if (hids[i].present && hids[i].protocol == HID_PROTO_MOUSE)
+            n++;
+    }
+    return n;
+}

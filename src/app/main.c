@@ -10,8 +10,8 @@
  *   A steady, never blinks: stuck in usb_host_init()
  *   A slow blink         : init done, waiting for USB attach
  *   A fast blink, B on   : attach seen, reset/enumeration retrying
- *   A steady, B slow blink: USB host ready but no HID interface found
- *   A steady, B pulses   : USB HID ready (typing/mouse activity)
+ *   A steady, B slow blink: USB host ready but no HID mouse interface found
+ *   A steady, B off idle : HID mouse found; B pulses on keyboard/mouse activity
  */
 
 #include <stdint.h>
@@ -76,11 +76,12 @@ int main(void)
 
         if (stage == 2) {
             want_a = 1;
-            if (usb_host_hid_count() == 0) {
-                /* Root/hub configured, but no HID interface yet. */
+            if (usb_host_mouse_count() == 0) {
+                /* Diagnostic: B slow-blinks (0.5 s on/off) whenever no HID
+                 * mouse interface is present (also covers no HID at all). */
                 if ((int32_t)(now - blink_b_at) >= 0) {
                     blink_b = !blink_b;
-                    blink_b_at = now + 250000u;
+                    blink_b_at = now + 500000u;
                 }
                 want_b = blink_b;
                 led_b_until = 0;

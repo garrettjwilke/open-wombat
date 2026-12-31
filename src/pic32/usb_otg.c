@@ -28,9 +28,19 @@ typedef struct {
 
 #define TOKEN_RETRIES 10000
 
+static uint8_t usb_addr_shadow;
+
 static inline uint32_t phys(const void *p)
 {
     return (uint32_t)p & 0x1FFFFFFFu;
+}
+
+/* LSPDEN may apply to one token only, so restore it before every token. */
+static inline void apply_target(void)
+{
+    U1ADDR = usb_addr_shadow;
+    U1EP0 = EP_RETRYDIS | EP_CONDIS | EP_RXEN | EP_TXEN | EP_HSHK |
+            ((usb_addr_shadow & ADDR_LSPDEN) ? EP_LSPD : 0);
 }
 
 static int wait_trn(void)
@@ -64,9 +74,7 @@ static int token_tx(uint8_t pid, uint8_t ep, const void *buf, uint16_t len,
     pp_reset();
     U1IR = INT_TRN;
     bd->status = st | BD_UOWN;
-    /* Low-speed targets need LSPD too (stock writes 0x5D/0xDD). */
-    U1EP0 = EP_RETRYDIS | EP_CONDIS | EP_RXEN | EP_TXEN | EP_HSHK |
-            ((U1ADDR & ADDR_LSPDEN) ? EP_LSPD : 0);
+    apply_target();
     U1TOK = (uint32_t)(pid | (ep & TOK_EP_MASK));
 
     if (!wait_trn())
@@ -97,8 +105,7 @@ static int token_rx(uint8_t ep, void *buf, uint16_t maxlen, uint16_t *got,
     pp_reset();
     U1IR = INT_TRN;
     bd->status = st | BD_UOWN;
-    U1EP0 = EP_RETRYDIS | EP_CONDIS | EP_RXEN | EP_TXEN | EP_HSHK |
-            ((U1ADDR & ADDR_LSPDEN) ? EP_LSPD : 0);
+    apply_target();
     U1TOK = (uint32_t)(TOK_PID_IN | (ep & TOK_EP_MASK));
 
     if (!wait_trn())
@@ -187,6 +194,7 @@ void usb_otg_port_reset(void)
 void usb_otg_set_address(uint8_t addr)
 {
     /* Bit 7 is LSPDEN (low-speed next token); bits 6:0 are the address. */
+    usb_addr_shadow = addr;
     U1ADDR = (uint32_t)addr;
 }
 
