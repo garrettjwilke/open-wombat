@@ -15,8 +15,10 @@ OBJDUMP     ?= $(LLVM_BIN)llvm-objdump
 READELF     ?= $(LLVM_BIN)llvm-readelf
 LD_LLD      ?= $(shell command -v ld.lld 2>/dev/null || echo /opt/homebrew/opt/lld/bin/ld.lld)
 PYTHON      ?= python3
+EMU_PYTHON  ?= $(shell if [ -x ../.venv/bin/python ]; then echo ../.venv/bin/python; else echo python3; fi)
 
-C_SRCS := $(wildcard src/*.c) $(wildcard src/app/*.c) $(wildcard src/pic32/*.c)
+C_SRCS := $(wildcard src/*.c) $(wildcard src/app/*.c) $(wildcard src/pic32/*.c) \
+          $(wildcard src/usb/*.c) $(wildcard src/adb/*.c)
 S_SRCS := $(wildcard src/*.S)
 OBJS   := $(patsubst src/%.c,$(BUILD)/obj/%.o,$(C_SRCS)) \
           $(patsubst src/%.S,$(BUILD)/obj/%.o,$(S_SRCS))
@@ -32,7 +34,7 @@ LDFLAGS := -m elf32ltsmip -T ld/wombat.ld -Map=$(BUILD)/$(TARGET).map
 ELF := $(BUILD)/$(TARGET).elf
 HEX := $(BUILD)/firmware.hex
 
-.PHONY: all check dis clean
+.PHONY: all check dis emu-test clean
 
 all: $(HEX)
 
@@ -58,6 +60,10 @@ check: $(HEX)
 
 dis: $(ELF)
 	$(OBJDUMP) -d $<
+
+# M1 emulator tests need the 'unicorn' Python module (present in ../.venv).
+emu-test: $(HEX)
+	$(EMU_PYTHON) tests/emu/test_m1.py
 
 clean:
 	rm -rf $(BUILD)

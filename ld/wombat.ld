@@ -70,6 +70,10 @@ SECTIONS
     _stack_top = ORIGIN(ram) + LENGTH(ram) - 16;
     _gp        = ORIGIN(ram) + LENGTH(ram) - 0x20;
 
+    /* The USB host driver keeps its buffer descriptor table at physical
+     * 0x4000 (virtual 0xA0004000, 512 bytes). Data/bss must stay below it. */
+    ASSERT(_bss_end <= 0xA0004000, "data/bss overlap the USB BDT at 0xA0004000")
+
     /DISCARD/ :
     {
         *(.got) *(.got.*)          /* lld emits an unused MIPS GOT stub */

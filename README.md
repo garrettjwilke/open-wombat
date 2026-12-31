@@ -11,12 +11,21 @@ roadmap and design notes.
 
 ## Status
 
-M0: **verified on hardware.** The firmware initializes the board pins like
-the stock startup code and alternates the A and B LEDs (D2 and D3) at a
-consistent pace; D1 (ON) is unaffected. The build is 864 bytes and links for
-the stock bootloader's application window (`0x1D007000`-`0x1D03F7FF`).
-Rollback to stock firmware works. This is a boot/toolchain smoke test only:
-USB, ADB, keyboard, and mouse are not implemented yet (M1/M2).
+**M0 verified on hardware** (commit `9369d1d`): the stock bootloader accepts
+our build, the app starts, runs `.data` init/GPIO code, and alternates LEDs A
+and B. Rollback to stock firmware works.
+
+**M1 is working in the emulator** (no hardware flash yet): the firmware
+enumerates a virtual direct-attached USB boot keyboard/mouse (and the Launch's
+QMK descriptors attached directly), polls HID reports, and exchanges ADB
+commands with a virtual ADB Mac through its ADB device engine. `make emu-test`
+covers keyboard, mouse, modifiers, handler-ID/LED writes, and the Launch MIDI
+composite descriptor set.
+
+Do **not** expect the current build to work as a converter on real hardware
+yet: the real bit-bang ADB transport in `src/pic32/adb_hal.c` is still a stub,
+the USB hub path is not written, and timing/port-reset sequences have not been
+validated on the board. That is M2.
 
 ## Build
 
@@ -30,6 +39,7 @@ Requirements on macOS:
 ```sh
 make            # build/open-wombat.elf and build/firmware.hex
 make check      # re-validate the generated HEX file
+make emu-test   # M1 emulator tests (needs unicorn, e.g. ../.venv/bin/python)
 make dis        # disassemble the ELF
 make clean
 ```
@@ -66,10 +76,12 @@ same way. The stock bootloader is never modified by these builds.
 ## Layout
 
 - `src/startup.S` — exception vector, CP0 setup, `.data`/`.bss` init
-- `src/pic32/` — register and GPIO definitions
-- `src/app/` — application code
+- `src/pic32/` — registers, GPIO, time, USB OTG host driver, ADB HAL stub
+- `src/usb/` — USB host core: enumeration and HID boot polling
+- `src/adb/` — ADB device protocol engine
+- `src/app/` — main loop, USB→ADB keymap/report glue
 - `src/libc.c` — freestanding helpers
-- `ld/wombat.ld` — application memory layout
+- `ld/wombat.ld` — application memory layout (lower 32 KB RAM, BDT reserved)
 - `tools/elf2hex.py` — ELF to bootloader-compatible Intel HEX
-- `docs/hardware.md` — reverse-engineered board and memory notes
-- `tests/` — host unit tests and emulator harness (from M1)
+- `docs/hardware.md`, `docs/adb.md`, `docs/usb-otg.md` — design notes
+- `tests/emu/` — Unicorn emulator harness and M1 tests

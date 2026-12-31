@@ -97,13 +97,37 @@ power indicator.
   build, same startup but no stack use in `main`, worked. Keeping the stack in
   the lower 32 KB avoids that open question for now.
 
-## Open questions for M1
+## M1 notes
 
-- LED A/B pin mapping and polarity relative to RA0/RB7 (M0 alternates both, so
-  the mapping is not yet proven; stock code evidence points to RA0=LED A,
-  RB7=LED B, active low).
+- **ADB data pin:** RA1. Stock bit-bang code (`FUN_9d01da90`) drives
+  `LATACLR`/`TRISACLR` bit 1 low for 70 us, releases (`TRISASET`) for 34 us;
+  this matches ADB 0/1 pulse widths. Keyboard at ADB address 2, mouse at
+  address 3.
+- **USB OTG register base:** `0xBF885000` (`U1OTG*` at +0x40..+0x80,
+  `U1IR/IE/EIR/EIE/STAT/CON/ADDR/BDTP*/TOK/SOF/CNFG1` at +0x200..+0x2E0,
+  `U1EPn` at +0x300 + 0x10*n). Host mode always uses EP0 and its 4 BDT
+  entries; BDT order is RX even/odd then TX even/odd. Board pins for VBUS/ID
+  control are not confirmed yet (driver currently uses `U1OTGCON.VBUSON` and
+  D+/D- pull-downs as stock does).
+- **BDT/RAM layout for the open firmware:** data/bss below `0xA0004000`,
+  512-byte BDT at physical `0x4000` (`0xA0004000`), stack top `0xA0007FF0`.
+- **LED behavior observed on stock:** A steady on while connected; B lights
+  while typing/moving the mouse. M1 drives A low (on, active low assumption)
+  when the USB host layer is ready and leaves B off.
+- **Emulation:** full ELF runs on Unicorn; USB tokens are modeled at the
+  host-mode BD level and ADB at the command-byte level via HAL stubs. See
+  `docs/usb-otg.md` and `docs/adb.md`.
+
+## Open questions for M2
+
+- Validate root port reset / attach / VBUS sequence on real hardware; verify
+  USB VBUS/power pin control (RB9 role?).
+- Implement and validate the real ADB bit-bang HAL on RA1 (timing, Tlt,
+  interrupt masking, SRQ during stop bit).
+- Hub class support for the Launch's USB7206 hub; port power/reset, multiple
+  devices, replay/replug.
+- Confirm LED A/B pin mapping and polarity with M2's stock-like LED behavior.
 - Upper 32 KB of SRAM: validated or not by the bootloader's BMX setup?
-- Identify RB9, RA4, RB4, RB15 roles; confirm ADB data pin (stock bit-bang
-  code uses RA1) and USB VBUS/ID pins.
-- Crystal frequency (only needed if we stop inheriting the bootloader clock).
-- Role of U2.
+- Crystal frequency / SYSCLK for `delay_us` calibration (stock treats 20
+  Count ticks as 1 us). Confirm whether SYSCLK is 40 MHz.
+- Role of RB9, RA4, RB4, RB15, U2.

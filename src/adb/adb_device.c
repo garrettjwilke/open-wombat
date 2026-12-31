@@ -1,0 +1,273 @@
+/*
+ * Clean-room ADB device engine: one keyboard (default address 2) and one
+ * mouse (default address 3), following the Apple Desktop Bus protocol.
+ *
+ * Command byte: AAAA CC RR  (address, command, register)
+ *   CC=0, RR=0  SendReset (global reset)
+ *   CC=0, RR=1  Flush
+ *   CC=2        Listen (host sends two data bytes)
+ *   CC=3        Talk   (device replies with two data bytes)
+ *
+ * Keyboard register 0: two key events, MSB first; each byte bit7=release,
+ *   bits6..0 keycode; 0xFF = no event.
+ * Keyboard register 2: high byte = modifier/key status (active low),
+ *   low byte = LED status (bits 2..0, 1 = off).
+ * Register 3: high byte = 0x60 | address (SRQ/exceptional flags + address),
+ *   low byte = handler ID.
+ * Mouse register 0: bit15 = button released (1) / pressed (0),
+ *   bits14..8 = Y delta (7-bit two's complement, negative up),
+ *   bits6..0 = X delta (7-bit two's complement, negative left).
+ */
+
+#include <stdint.h>
+
+#include "adb/adb_hal.h"
+#include "adb/adb_device.h"
+
+#define KBD_DEFAULT_ADDR 2
+#define MOUSE_DEFAULT_ADDR 3
+#define KBD_DEFAULT_HANDLER 2      /* Apple Extended Keyboard */
+#define MOUSE_DEFAULT_HANDLER 1    /* standard mouse */
+
+#define CMD_SEND_RESET 0
+#define CMD_FLUSH 1
+#define CMD_LISTEN 2
+#define CMD_TALK 3
+
+#define REG0 0
+#define REG1 1
+#define REG2 2
+#define REG3 3
+
+#define KBD_EVENT_QUEUE 16
+
+static uint8_t kbd_addr, kbd_handler, kbd_flags;
+static uint8_t mouse_addr, mouse_handler, mouse_flags;
+
+static uint8_t kbd_events[KBD_EVENT_QUEUE];
+static int kbd_ev_head, kbd_ev_count;
+
+/* Active modifier bits: bit0 Command, bit1 Option, bit2 Shift, bit3 Control */
+static uint8_t kbd_mods_active;
+/* Low three register-2 bits as sent by the host; 1 = LED off */
+static uint8_t kbd_leds = 0x07;
+
+static int16_t mouse_dx, mouse_dy;
+static uint8_t mouse_buttons;
+
+static void kbd_queue_clear(void)
+{
+    kbd_ev_head = 0;
+    kbd_ev_count = 0;
+}
+
+void adb_device_reset(void)
+{
+    kbd_addr = KBD_DEFAULT_ADDR;
+    kbd_handler = KBD_DEFAULT_HANDLER;
+    kbd_flags = 0x60;
+    mouse_addr = MOUSE_DEFAULT_ADDR;
+    mouse_handler = MOUSE_DEFAULT_HANDLER;
+    mouse_flags = 0x60;
+    kbd_queue_clear();
+    kbd_mods_active = 0;
+    kbd_leds = 0x07;
+    mouse_dx = 0;
+    mouse_dy = 0;
+    mouse_buttons = 0;
+}
+
+void adb_device_init(void)
+{
+    adb_device_reset();
+    adb_hal_init();
+}
+
+void adb_kbd_push_event(uint8_t event)
+{
+    if (kbd_ev_count >= KBD_EVENT_QUEUE)
+        return;
+    int tail = (kbd_ev_head + kbd_ev_count) % KBD_EVENT_QUEUE;
+    kbd_events[tail] = event;
+    kbd_ev_count++;
+}
+
+void adb_kbd_set_modifiers(uint8_t active_mask)
+{
+    kbd_mods_active = active_mask & 0x0F;
+    /* Reflect Caps Lock state (active when the Caps LED bit is 0). */
+}
+
+int adb_kbd_caps_led_on(void)
+{
+    return (kbd_leds & 0x02) == 0;
+}
+
+void adb_mouse_add(int dx, int dy, uint8_t buttons)
+{
+    int32_t nx = (int32_t)mouse_dx + dx;
+    int32_t ny = (int32_t)mouse_dy + dy;
+
+    if (nx > 4096)
+        nx = 4096;
+    if (nx < -4096)
+        nx = -4096;
+    if (ny > 4096)
+        ny = 4096;
+    if (ny < -4096)
+        ny = -4096;
+    mouse_dx = (int16_t)nx;
+    mouse_dy = (int16_t)ny;
+    mouse_buttons = buttons & 0x01;
+}
+
+uint8_t adb_kbd_addr(void)
+{
+    return kbd_addr;
+}
+
+uint8_t adb_mouse_addr(void)
+{
+    return mouse_addr;
+}
+
+static int clamp7(int v)
+{
+    if (v > 63)
+        return 63;
+    if (v < -64)
+        return -64;
+    return v;
+}
+
+static int kbd_talk(int reg, uint8_t *reply)
+{
+    switch (reg) {
+    case REG0:
+        if (kbd_ev_count == 0)
+            return 0;
+        reply[0] = kbd_events[kbd_ev_head];
+        kbd_ev_head = (kbd_ev_head + 1) % KBD_EVENT_QUEUE;
+        kbd_ev_count--;
+        if (kbd_ev_count > 0) {
+            reply[1] = kbd_events[kbd_ev_head];
+            kbd_ev_head = (kbd_ev_head + 1) % KBD_EVENT_QUEUE;
+            kbd_ev_count--;
+        } else {
+            reply[1] = 0xFF;
+        }
+        return 2;
+    case REG2: {
+        uint8_t high = (uint8_t)~kbd_mods_active;
+        if (adb_kbd_caps_led_on())
+            high &= (uint8_t)~(1u << 5);
+        reply[0] = high;
+        reply[1] = (uint8_t)(0xF8u | (kbd_leds & 0x07u));
+        return 2;
+    }
+    case REG3:
+        reply[0] = (uint8_t)((kbd_flags & 0x70u) | (kbd_addr & 0x0Fu));
+        reply[1] = kbd_handler;
+        return 2;
+    default:
+        return 0;
+    }
+}
+
+static int mouse_talk(int reg, uint8_t *reply)
+{
+    switch (reg) {
+    case REG0: {
+        int dx = clamp7(mouse_dx);
+        int dy = clamp7(mouse_dy);
+        mouse_dx = (int16_t)(mouse_dx - dx);
+        mouse_dy = (int16_t)(mouse_dy - dy);
+        uint8_t btn = (mouse_buttons & 0x01u) ? 0x00u : 0x80u;
+        reply[0] = (uint8_t)(btn | ((uint8_t)dy & 0x7Fu));
+        reply[1] = (uint8_t)((uint8_t)dx & 0x7Fu);
+        return 2;
+    }
+    case REG3:
+        reply[0] = (uint8_t)((mouse_flags & 0x70u) | (mouse_addr & 0x0Fu));
+        reply[1] = mouse_handler;
+        return 2;
+    default:
+        return 0;
+    }
+}
+
+static void set_address_handler(uint8_t *addr, uint8_t *flags,
+                                uint8_t *handler, const uint8_t *data)
+{
+    uint8_t new_addr = data[0] & 0x0Fu;
+
+    *flags = (uint8_t)(data[0] & 0x70u);
+    *handler = data[1];
+    if (new_addr != 0)
+        *addr = new_addr;
+}
+
+static void adb_handle_command(uint8_t cmd)
+{
+    uint8_t addr = (uint8_t)(cmd >> 4);
+    uint8_t op = (uint8_t)((cmd >> 2) & 0x03u);
+    uint8_t reg = (uint8_t)(cmd & 0x03u);
+    uint8_t reply[8];
+    int n = 0;
+
+    if ((cmd & 0x0Fu) == 0x00u) {      /* SendReset */
+        adb_device_reset();
+        return;
+    }
+    if ((cmd & 0x0Fu) == 0x01u) {      /* Flush */
+        if (addr == kbd_addr)
+            kbd_queue_clear();
+        if (addr == mouse_addr) {
+            mouse_dx = 0;
+            mouse_dy = 0;
+        }
+        return;
+    }
+
+    if (addr == kbd_addr) {
+        if (op == CMD_TALK) {
+            n = kbd_talk(reg, reply);
+        } else if (op == CMD_LISTEN) {
+            uint8_t data[2] = {0, 0};
+            if (adb_hal_recv_data(data, 2) != 2)
+                return;
+            if (reg == REG2) {
+                kbd_leds = (uint8_t)(data[1] & 0x07u);
+            } else if (reg == REG3) {
+                set_address_handler(&kbd_addr, &kbd_flags, &kbd_handler, data);
+            }
+        }
+        if (n > 0)
+            adb_hal_send_data(reply, n);
+        return;
+    }
+
+    if (addr == mouse_addr) {
+        if (op == CMD_TALK) {
+            n = mouse_talk(reg, reply);
+        } else if (op == CMD_LISTEN) {
+            uint8_t data[2] = {0, 0};
+            if (adb_hal_recv_data(data, 2) != 2)
+                return;
+            if (reg == REG3)
+                set_address_handler(&mouse_addr, &mouse_flags, &mouse_handler,
+                                    data);
+        }
+        if (n > 0)
+            adb_hal_send_data(reply, n);
+        return;
+    }
+}
+
+void adb_device_poll(void)
+{
+    uint8_t cmd;
+
+    if (adb_hal_recv_command(&cmd))
+        adb_handle_command(cmd);
+}

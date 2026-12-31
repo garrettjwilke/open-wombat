@@ -1,0 +1,73 @@
+# USB OTG host driver notes (M1)
+
+The stock firmware uses Microchip's USB host library. open-wombat implements
+its own polled host driver directly on the PIC32MX270 USB OTG registers
+(`src/pic32/usb_regs.h`, `src/pic32/usb_otg.c`) and a small host core
+(`src/usb/usb_host.c`).
+
+## Registers used
+
+USB SFRs are at `0xBF885000`+ (see datasheet DS60001168L table 10-1):
+`U1OTGCON`, `U1PWRC`, `U1IR/IE/EIR/EIE`, `U1STAT`, `U1CON`, `U1ADDR`,
+`U1BDTP1-3`, `U1TOK`, `U1SOF`, `U1CNFG1`, `U1EP0`, `U1FRML/H`.
+
+Host-mode facts relied on:
+
+- In host mode the module always uses endpoint 0 and the four endpoint-0
+  buffer descriptors, regardless of the token's remote endpoint number
+  (`U1TOK` bits 7:4 PID, bits 3:0 EP). `U1STAT.ENDPT` reads 0.
+- BDT entry layout (8 bytes): word 0 = byte count (bits 25:16), UOWN (bit 7),
+  DATA0/1 (bit 6), KEEP (5), NINC (4), DTS (3), BSTALL (2); word 1 = buffer
+  physical address.
+- Host-mode BDT entry order at the table base:
+  `[0] RX/IN even`, `[1] RX/IN odd`, `[2] TX/OUT/SETUP even`,
+  `[3] TX/OUT/SETUP odd`.
+- Completion result PID is written back in bits 5:2 of BD status:
+  ACK=2 for TX, DATA0=3 / DATA1=11 for RX, NAK=10, STALL=14.
+- `U1TOK`: PID = OUT 1, IN 9, SETUP 13 (in bits 7:4), EP in bits 3:0.
+- `U1CON` (host view): SOFEN bit0, PPBRST bit1, HOSTEN bit3, USBRST bit4.
+
+## Driver design (M1)
+
+- Polled, blocking-per-token: no interrupts yet. Each token is started by
+  writing `U1TOK`, then `U1IR.TRNIF` is polled with a loop limit.
+- `PPBRST` is pulsed before every token so the even descriptor of the
+  direction pair is always used. This keeps control and interrupt transfers
+  simple at the cost of a couple of register writes per token.
+- BDT lives at RAM physical `0x4000` (virtual `0xA0004000`, 512 bytes);
+  the linker asserts that data/bss stay below it. Stack top is `0xA0007FF0`.
+- Control transfers (`usb_otg_control`) do SETUP, data stage chunks bounded by
+  the endpoint-0 max packet size (read from the device descriptor), toggling
+  DATA1/DATA0, then the status stage ZLP.
+- Interrupt IN tokens are polled; NAK means no report yet. A per-interface
+  data toggle is tracked in `src/usb/usb_host.c`.
+- Root port reset holds `U1CON.USBRST` for ~12 ms, releases it and waits
+  ~20 ms. `U1OTGCON` enables D+/D- pull-downs and VBUS; `U1PWRC.USBPWR` powers
+  the module. These sequences follow the stock setup pattern and still need
+  real-hardware validation in M2.
+
+## Host core (M1)
+
+- Waits for `U1IR.ATTACHIF`, resets the root port, then enumerates device
+  address 1: GET_DESCRIPTOR(device 8/18), SET_ADDRESS, GET_DESCRIPTOR(config),
+  parse interfaces/endpoints, SET_CONFIGURATION(1), then HID SET_PROTOCOL
+  (boot) and SET_IDLE for each selected interface.
+- Selects interfaces with class 3 (HID), subclass 1 (boot), protocol 1
+  (keyboard) or 2 (mouse). This skips the Launch's raw-HID/shared-HID/MIDI
+  interfaces and selects interface 0 on the Launch.
+- Boot keyboard reports: 8 bytes (modifier, reserved, 6 key usages); boot
+  mouse reports: 3+ bytes (buttons, dx, dy, optional wheel).
+- Hub support (needed for the Launch's built-in USB7206 hub) and the real ADB
+  bit-bang HAL are M2 work.
+
+## Emulator harness
+
+`tests/emu/harness.py` runs the real ELF on Unicorn with:
+
+- a model of the USB registers and host-mode BDT semantics above,
+- virtual boot keyboard/mouse and the Launch's QMK-generated descriptors
+  (direct-attached; no hub yet),
+- a virtual ADB Mac that queues commands to the firmware's `adb_hal_*` stubs
+  and records Talk replies/events.
+
+Run with `make emu-test` (uses `../.venv/bin/python`, which has Unicorn).

@@ -178,7 +178,12 @@ adapt for our own tests goes in `tests/emu/` with a note of its origin.
 
 ## 5. Milestones
 
-### M0 — Toolchain and boot skeleton
+### M0 — Toolchain and boot skeleton  **(DONE — verified on hardware)**
+
+Result: the bootloader accepted our HEX, the app ran from `0x9D007A00`,
+`.data` init and GPIO worked, and LEDs A/B alternated. Rollback to stock
+firmware was confirmed. The stack was moved into the lower 32 KB and the BDT
+reserved above it.
 
 Deliverables:
 - `open-wombat/` repo with `LICENSE`, `README.md`, `.gitignore`, `Makefile`,
@@ -201,7 +206,13 @@ Open items resolved in M0:
 - Crystal frequency if needed (inherited clock first).
 - Role of U2 and whether it matters.
 
-### M1 — Cores in the emulator
+### M1 — Cores in the emulator  **(DONE — emulator tests pass; hardware pending M2)**
+
+Result: polled USB OTG host driver, boot HID enumeration, ADB device engine
+(keyboard address 2, mouse address 3), keymap, and emulator harness are in
+`src/` and `tests/emu/`; `make emu-test` passes for keyboard, mouse, and the
+Launch MIDI composite descriptor set attached directly. The real ADB bit-bang
+HAL is still a stub (`src/pic32/adb_hal.c`) and hub support is M2.
 
 Deliverables:
 - ADB device engine (ADB reset/talk/listen, keyboard + mouse registers, LED).
