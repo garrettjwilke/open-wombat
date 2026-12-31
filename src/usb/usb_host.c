@@ -495,3 +495,10 @@ int usb_host_ready(void)
 {
     return host_ready;
 }
+
+int usb_host_stage(void)
+{
+    if (host_ready)
+        return 2;
+    return host_state == 0 ? 0 : 1;
+}

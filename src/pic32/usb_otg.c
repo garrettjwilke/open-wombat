@@ -133,8 +133,9 @@ void usb_otg_init(void)
     U1EIR = 0xFF;
     U1OTGIR = 0xFF;
 
-    /* Host mode: enable pull-downs on D+/D- and VBUS power. */
-    U1OTGCON = OTG_CON_VBUSON | OTG_CON_DPPULDWN | OTG_CON_DMPULDWN;
+    /* Stock ordering: clear pull-up/down/VBUS control bits, power the
+     * module, then bring up host mode, then enable the host pulls/VBUS. */
+    U1OTGCON &= 0x0Fu;
 
     U1PWRC |= PWRC_USBPWR;
     for (uint32_t i = 0; i < 200000u; i++) {
@@ -143,8 +144,8 @@ void usb_otg_init(void)
     }
     delay_us(1000);
 
-    U1CNFG1 = 0;
-    U1SOF = 0x4A;
+    U1CNFG1 = 2;        /* value used by the stock host setup */
+    U1SOF = 0x6A;       /* stock host SOF threshold */
 
     for (int i = 0; i < 4; i++) {
         BDT[i].status = 0;
@@ -162,16 +163,17 @@ void usb_otg_init(void)
     U1CON = CON_HOSTEN;
     U1CON = CON_HOSTEN | CON_PPBRST;
     U1CON = CON_HOSTEN;
-    U1CON = CON_HOSTEN | CON_SOFEN;
-    U1OTGCON = OTG_CON_VBUSON | OTG_CON_DPPULDWN | OTG_CON_DMPULDWN;
+    U1OTGCON = OTG_CON_DPPULDWN | OTG_CON_DMPULDWN;
+    U1OTGCON |= OTG_CON_VBUSON;
     delay_us(1000);
 }
 
 void usb_otg_port_reset(void)
 {
     U1ADDR = 0;
-    U1CON = CON_HOSTEN | CON_SOFEN | CON_USBRST;
+    U1CON = CON_HOSTEN | CON_USBRST;
     delay_us(12000);
+    /* Start SOF generation once the reset is released. */
     U1CON = CON_HOSTEN | CON_SOFEN;
     delay_us(20000);
     U1IR = 0xFF & ~INT_ATTACH;
