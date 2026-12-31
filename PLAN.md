@@ -227,13 +227,19 @@ Acceptance:
 - Emulator log matches stock behavior for the basic cases covered by tests.
 - No hardware required for the test suite; `make test` passes.
 
-### M2 — Launch keyboard on hardware  **(implemented + emulator-tested; hardware validation pending)**
+### M2 — Launch keyboard on hardware  **(DONE — verified on hardware, build `c3858d0`)**
 
-Result so far: real RA1 bit-bang ADB HAL (attention/bit decode, Talk reply
-timing, Listen data, SRQ), one-level USB hub class support (power/reset/scan,
-port-change interrupt endpoint, hotplug/replug, address allocation), hub
-emulator model, and `tests/emu/test_m2.py` (Launch MIDI + mouse behind a hub,
-hotplug, replug). Hardware bring-up (flash, LEDs, real ADB timing) is next.
+Result: real RA1 bit-bang ADB HAL (attention/bit decode, Talk reply timing,
+Listen data, SRQ), one-level USB hub class support (power/reset/scan,
+port-change interrupt endpoint, periodic rescan, hotplug/replug, address
+allocation), hub emulator model, and `tests/emu/test_m2.py` (Launch MIDI +
+mouse behind a hub, hotplug, replug). On hardware, the Launch keyboard through
+its built-in hub and a Razer DeathAdder Elite on the Launch hub both work
+keyboard + mouse on an ADB Mac; LED A steady, LED B activity. Key bring-up
+fixes: stock RAM/stack/BDT placement, corrected LED mapping (RB7=A, RA0=B),
+stock USB enable ordering, periodic hub rescan. Build `c3858d0` is tagged
+`m2-hardware-verified`. HEAD adds an emulator-tested hub rescan hardening
+(`97423d3`) not yet flashed.
 
 Deliverables:
 - Hub class support (Launch's built-in hub): port power, reset, enumerate

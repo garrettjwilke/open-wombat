@@ -127,16 +127,28 @@ mapping was resolved empirically on hardware: RA0 = D3 (LED B), RB7 = D2
   host-mode BD level and ADB at the command-byte level via HAL stubs. See
   `docs/usb-otg.md` and `docs/adb.md`.
 
-## Open questions for M2
+## M2 hardware results
 
-- Validate root port reset / attach / VBUS sequence on real hardware; verify
-  USB VBUS/power pin control (RB9 role?).
-- Implement and validate the real ADB bit-bang HAL on RA1 (timing, Tlt,
-  interrupt masking, SRQ during stop bit).
-- Hub class support for the Launch's USB7206 hub; port power/reset, multiple
-  devices, replay/replug.
-- Confirm LED A/B pin mapping and polarity with M2's stock-like LED behavior.
-- Upper 32 KB of SRAM: validated or not by the bootloader's BMX setup?
-- Crystal frequency / SYSCLK for `delay_us` calibration (stock treats 20
-  Count ticks as 1 us). Confirm whether SYSCLK is 40 MHz.
+- Firmware runs with stack top `0xA0003FF0` and BDT at physical `0x800`, the
+  same locations the stock firmware uses. Earlier builds with stack at
+  `0xA0007FF0` / BDT at `0x4000` did not start; the rest of SRAM remains
+  unused by open-wombat.
+- LED mapping confirmed empirically: **RB7 = LED A (D2), RA0 = LED B (D3)**,
+  both active low. A steady on when the USB host layer is ready; B pulses on
+  HID activity.
+- Real RA1 ADB bit-bang HAL works with the stock 20-Count-ticks/us timing
+  assumption; the Mac accepts keyboard and mouse over ADB.
+- USB host + hub path works with the Launch keyboard and a Razer DeathAdder
+  Elite (full-speed, boot mouse protocol 2) plugged into the Launch's built-in
+  hub. A periodic hub port rescan (500 ms) matters for ports the Launch brings
+  up after its own boot.
+- Build `c3858d0` is the hardware-verified M2 build (tag
+  `m2-hardware-verified`).
+
+## Open questions / later work
+
+- Upper 32 KB of SRAM and the 0xA0004000-0xA0007FFF range remain untested.
 - Role of RB9, RA4, RB4, RB15, U2.
+- Direct-connect low-speed devices (only low-speed behind a hub is handled).
+- Report-protocol HID parsing for devices without a boot interface (M3).
+- Removing the bring-up LED diagnostics once M3/M4 stabilizes behavior.

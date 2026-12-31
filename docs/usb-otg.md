@@ -78,7 +78,13 @@ Host-mode facts relied on:
 - Low-speed devices behind a hub are detected from the port status low-speed
   bit (0x0200); their control/interrupt tokens set U1ADDR.LSPDEN and
   U1EP0.LSPD like the stock host code. Direct-connect low-speed root devices
-  are not explicitly detected yet.
+  are not explicitly detected yet. The hardware-verified mouse
+  (Razer DeathAdder Elite) is full-speed, so the low-speed path is
+  emulator-tested but not hardware-verified.
+- A 500 ms periodic port rescan of ports without an assigned device catches
+  ports that the Launch hub enables after its own startup. Do not rewrite
+  U1ADDR inside every token; doing so broke keyboard traffic on hardware.
+  U1ADDR is set by the callers before each transfer instead.
 
 ## Emulator harness
 

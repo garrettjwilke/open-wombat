@@ -21,11 +21,16 @@ descriptors + mouse), polls HID reports, handles hub hotplug/replug, and
 exchanges ADB commands with a virtual ADB Mac through its ADB device engine.
 `make test` runs the host ADB/SRQ unit test plus the M1 and M2 emulator suites.
 
-**M2 hardware bring-up is next (not yet validated on the board):** the real
-RA1 bit-bang ADB transport (`src/pic32/adb_hal.c`), hub class requests, USB
-port-reset/attach timing, and LED A/B behavior are implemented but only the
-emulator has exercised them. Flashing this build is the first hardware test of
-M2; keep a stock firmware zip ready to roll back.
+**M2 verified on hardware (build `c3858d0`, 2026-12-30):** with the Launch
+plugged into CON1 and a Razer DeathAdder Elite mouse plugged into the Launch's
+built-in hub, both the Launch keyboard and the mouse work on an ADB Mac. LED A
+is steady on, LED B pulses on activity, and the real RA1 ADB transport and hub
+code work. `c3858d0` is tagged `m2-hardware-verified`.
+
+Post-verification HEAD (`97423d3`) only hardens the periodic hub rescan so it
+does not touch already-enumerated ports; that change is emulator-tested but
+has not been flashed on hardware yet. Rebuild `c3858d0` with
+`git checkout c3858d0` if you want the exact hardware-verified binary.
 
 ## Build
 
