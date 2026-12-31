@@ -1,0 +1,63 @@
+# open-wombat firmware build
+#
+# Uses Homebrew LLVM/clang for the MIPS backend and ld.lld for linking.
+# Override CLANG / LD_LLD / PYTHON on the command line for other setups.
+
+SHELL := /bin/sh
+
+TARGET  := open-wombat
+BUILD   := build
+
+LLVM_CONFIG ?= $(shell command -v llvm-config 2>/dev/null || echo /opt/homebrew/opt/llvm/bin/llvm-config)
+LLVM_BIN    := $(dir $(LLVM_CONFIG))
+CLANG       ?= $(LLVM_BIN)clang
+OBJDUMP     ?= $(LLVM_BIN)llvm-objdump
+READELF     ?= $(LLVM_BIN)llvm-readelf
+LD_LLD      ?= $(shell command -v ld.lld 2>/dev/null || echo /opt/homebrew/opt/lld/bin/ld.lld)
+PYTHON      ?= python3
+
+C_SRCS := $(wildcard src/*.c) $(wildcard src/app/*.c) $(wildcard src/pic32/*.c)
+S_SRCS := $(wildcard src/*.S)
+OBJS   := $(patsubst src/%.c,$(BUILD)/obj/%.o,$(C_SRCS)) \
+          $(patsubst src/%.S,$(BUILD)/obj/%.o,$(S_SRCS))
+
+ARCH_FLAGS := --target=mipsel-unknown-elf -march=mips32r2 -mabi=32 -msoft-float \
+              -mno-abicalls -fno-pic -G0
+CFLAGS  := $(ARCH_FLAGS) -ffreestanding -fno-builtin -fno-stack-protector \
+           -fno-asynchronous-unwind-tables -fno-unwind-tables -Os -g \
+           -Wall -Wextra -Werror -Isrc
+ASFLAGS := $(ARCH_FLAGS) -g -Isrc
+LDFLAGS := -m elf32ltsmip -T ld/wombat.ld -Map=$(BUILD)/$(TARGET).map
+
+ELF := $(BUILD)/$(TARGET).elf
+HEX := $(BUILD)/firmware.hex
+
+.PHONY: all check dis clean
+
+all: $(HEX)
+
+$(ELF): $(OBJS) ld/wombat.ld | $(BUILD)
+	$(LD_LLD) $(LDFLAGS) -o $@ $(OBJS)
+
+$(HEX): $(ELF) tools/elf2hex.py
+	$(PYTHON) tools/elf2hex.py $< -o $@
+
+$(BUILD)/obj/%.o: src/%.c | $(BUILD)
+	@mkdir -p $(dir $@)
+	$(CLANG) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/obj/%.o: src/%.S | $(BUILD)
+	@mkdir -p $(dir $@)
+	$(CLANG) $(ASFLAGS) -c $< -o $@
+
+$(BUILD):
+	mkdir -p $(BUILD)
+
+check: $(HEX)
+	$(PYTHON) tools/elf2hex.py --check $(HEX)
+
+dis: $(ELF)
+	$(OBJDUMP) -d $<
+
+clean:
+	rm -rf $(BUILD)
