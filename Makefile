@@ -1,19 +1,28 @@
 # open-wombat firmware build
 #
-# Uses Homebrew LLVM/clang for the MIPS backend and ld.lld for linking.
-# Override CLANG / LD_LLD / PYTHON on the command line for other setups.
+# Uses LLVM/clang (with the MIPS backend) and ld.lld. Works on Linux and macOS;
+# Homebrew's keg-only LLVM/LLD paths are used as a fallback when the tools are
+# not in PATH. Override CLANG / LD_LLD / PYTHON on the command line if needed.
 
 SHELL := /bin/sh
 
 TARGET  := open-wombat
 BUILD   := build
 
-LLVM_CONFIG ?= $(shell command -v llvm-config 2>/dev/null || echo /opt/homebrew/opt/llvm/bin/llvm-config)
-LLVM_BIN    := $(dir $(LLVM_CONFIG))
+LLVM_CONFIG ?= $(shell command -v llvm-config 2>/dev/null || true)
+ifeq ($(LLVM_CONFIG),)
+ifneq ($(wildcard /opt/homebrew/opt/llvm/bin/clang),)
+LLVM_BIN := /opt/homebrew/opt/llvm/bin/
+else
+LLVM_BIN :=
+endif
+else
+LLVM_BIN := $(dir $(LLVM_CONFIG))
+endif
 CLANG       ?= $(LLVM_BIN)clang
 OBJDUMP     ?= $(LLVM_BIN)llvm-objdump
 READELF     ?= $(LLVM_BIN)llvm-readelf
-LD_LLD      ?= $(shell command -v ld.lld 2>/dev/null || echo /opt/homebrew/opt/lld/bin/ld.lld)
+LD_LLD      ?= $(shell if p=$$(command -v ld.lld 2>/dev/null); then echo $$p; elif [ -x /opt/homebrew/opt/lld/bin/ld.lld ]; then echo /opt/homebrew/opt/lld/bin/ld.lld; else echo ld.lld; fi)
 PYTHON      ?= python3
 EMU_PYTHON  ?= $(shell if [ -x ../.venv/bin/python ]; then echo ../.venv/bin/python; else echo python3; fi)
 HOST_CC     ?= cc

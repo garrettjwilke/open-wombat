@@ -50,10 +50,24 @@ arrow-key mode.
 
 ## Build
 
-The build runs on macOS and needs Homebrew LLVM, LLD, and Python 3:
+The build runs on Linux and macOS. You need clang/LLVM with the MIPS backend,
+LLD, and Python 3.
+
+On macOS:
 
 ```sh
 brew install llvm lld
+```
+
+On Debian or Ubuntu:
+
+```sh
+sudo apt install clang lld llvm python3
+```
+
+Then:
+
+```sh
 make            # builds build/firmware.hex
 make test       # runs the unit and emulator tests
 ```
