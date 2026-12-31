@@ -83,6 +83,7 @@ emu-test: $(HEX)
 	$(EMU_PYTHON) tests/emu/test_m1.py
 	$(EMU_PYTHON) tests/emu/test_m2.py
 	$(EMU_PYTHON) tests/emu/test_m3.py
+	$(EMU_PYTHON) tests/emu/test_m4.py
 
 test: check unit-test emu-test
 

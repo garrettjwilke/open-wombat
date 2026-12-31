@@ -56,10 +56,12 @@ int main(void)
     /* Init-started marker: A steady on; if usb_host_init() hangs it stays. */
     set_leds(1, 0);
 
+    settings_t cfg;
+    settings_load(&cfg);
     app_usb_to_adb_init();
     adb_device_init();
-    app_set_right_click_mode(SETTINGS_DEFAULT_RIGHT_CLICK_MODE);
-    app_set_mouse_scale(SETTINGS_DEFAULT_MOUSE_SCALE);
+    app_set_right_click_mode(cfg.right_click_mode);
+    app_set_mouse_scale(cfg.mouse_scale);
     usb_host_init();
 
     int led_a_on = 1, led_b_on = 0;
@@ -72,6 +74,14 @@ int main(void)
         usb_host_task();
         adb_device_poll();
         app_usb_poll();
+
+        if (app_take_settings_changed()) {
+            settings_t s;
+            s.right_click_mode = app_right_click_mode();
+            s.mouse_scale = (uint8_t)app_get_mouse_scale();
+            (void)settings_save(&s);
+        }
+
         now = time_us();
 
         int stage = usb_host_stage();

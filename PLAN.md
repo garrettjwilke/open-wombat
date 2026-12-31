@@ -279,7 +279,18 @@ Acceptance:
 - Unit tests cover boot and report-protocol mouse descriptors.
 - Emulator suite covers mouse movement, buttons, and combo devices.
 
-### M4 — Preferences, hotkeys, and user extensions
+### M4 — Preferences, hotkeys, and user extensions  **(implemented + emulator-tested; hardware flash pending)**
+
+Result so far: `src/app/settings.c` stores a 16-byte blob (magic `OWB4`,
+version, size, right-click mode, mouse scale, CRC32) in the first 1 KB page of
+the stock preferences area (`0x1D03F800`), with page erase + word program via
+`src/pic32/flash.c` (stock NVM unlock sequence), readback verification, and
+defaults on invalid/erased data. Hotkeys Ctrl+Alt+Shift+R (toggle right-click
+mode) and +M (cycle mouse scale 1/2/4/8x) are intercepted (no ADB key event),
+set the new behavior immediately, and save to flash from the main loop.
+Emulator NVM model + `tests/emu/test_m4.py` cover corrupt/erased defaults,
+CRC, hotkey interception, save, scale/report behavior, and power-cycle
+persistence. Hardware validation of the flash erase/write and hotkeys is next.
 
 Deliverables:
 - Own settings page in the settings region (`0x1D03F800`), with

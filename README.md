@@ -50,9 +50,26 @@ left click (classic Mac contextual click); `APP_RIGHT_CLICK_REAL` instead uses
 ADB Extended Mouse handler ID 4 with a real button 2. `src/app/settings.h`
 sets the default (Ctrl+left click) until M4 preferences exist.
 
+**M4 implemented and emulator-tested (pending hardware flash):**
+- Saved preferences in the stock preferences page (`0x1D03F800`, 1 KB page
+  erase + word program) with magic `OWB4`, version, size and CRC32; invalid
+  or erased data falls back to defaults. `settings_save()` verifies readback.
+- Hotkeys (hold **Ctrl+Alt+Shift** and press):
+  - **R** — toggle right-click mode: Ctrl+left click (default) ↔ real ADB
+    extended-mouse button 2 (handler ID 4).
+  - **M** — cycle mouse scale: 1x → 2x → 4x → 8x → 1x.
+  The command key is intercepted (not sent to the Mac); the chord modifiers
+  are still visible as held modifiers. Changes are saved to flash
+  immediately and survive power cycles.
+- Defaults: Ctrl+left right click, mouse scale 1x.
+- Note: saving settings erases the first page of the stock preferences
+  region. Rolling back to stock firmware may reset stock preferences.
+
 The hardware-verified M2 binary remains available with
 `git checkout m2-hotplug-verified` (or `m2-hardware-verified` for the earlier
-non-hotplug build).
+non-hotplug build). `m3`/`m4` builds have not been hardware-verified yet;
+the last hardware-verified build is `3b83b7e` (M3 right-click ordering) for
+the non-settings features, and `3dcbab1` for hotplug.
 
 ## Build
 

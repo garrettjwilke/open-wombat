@@ -108,4 +108,20 @@ The Wombat acts as an ADB device when converting USB peripherals to ADB.
     `-DSETTINGS_DEFAULT_RIGHT_CLICK_MODE=APP_RIGHT_CLICK_REAL` to test the
     real-right mode before the settings menu exists.
 - `app_set_mouse_scale()` multiplies mouse deltas (default 1x, range 1..16);
-  a future settings/menu item can change it at runtime.
+  settings can change it at runtime.
+- **Hotkeys (M4):** while **Ctrl, Alt and Shift** are held (either side, any
+  keyboard) and Command is not held:
+  - **R** toggles right-click mode (Ctrl+left ↔ real button 2).
+  - **M** cycles mouse scale 1x → 2x → 4x → 8x → 1x.
+  The command key press/release is consumed (no ADB key event for R/M); the
+  modifier keys themselves still produce normal modifier events. Changes are
+  saved immediately.
+- **Saved settings:** `src/app/settings.c` reads/writes a 16-byte blob at
+  physical `0x1D03F800` (first 1 KB page of the stock preferences area):
+  magic `0x4F574234`, version 1, size 16, `right_click_mode`, `mouse_scale`,
+  reserved, CRC32 over the first 12 bytes. Erased/corrupt/invalid data loads
+  compile-time defaults (`SETTINGS_DEFAULT_*` in `src/app/settings.h`:
+  Ctrl+left, 1x). Saving erases the 1 KB page and programs the blob as four
+  words through the PIC32 flash controller (`src/pic32/flash.c`), then
+  verifies readback. Stock firmware preferences in that page are replaced;
+  stock should treat the area as invalid and reset its own preferences.

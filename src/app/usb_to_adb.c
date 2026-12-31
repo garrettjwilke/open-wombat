@@ -25,6 +25,7 @@ typedef struct {
     uint8_t protocol;      /* APP_PROTO_* */
     uint8_t mods;          /* last USB boot keyboard modifier byte */
     uint8_t keys[6];       /* last USB boot keyboard key usages */
+    uint8_t suppressed[6]; /* per-key: intercepted by a hotkey, no ADB event */
     uint8_t buttons;       /* last mouse buttons (bit0..3) */
 } hid_state_t;
 
@@ -37,6 +38,7 @@ static uint8_t synth_ctrl;          /* synthetic Control held for right click */
 static uint8_t synth_click;         /* synthetic ADB left button held */
 static uint8_t waiting_ctrl_release;
 static int ctrl_release_seq;
+static volatile uint8_t settings_changed;
 
 static uint8_t combined_mods(void)
 {
@@ -76,6 +78,57 @@ static void adb_key_release(uint8_t code)
         key_refs[code]--;
     if (key_refs[code] == 0)
         adb_kbd_push_event((uint8_t)(0x80u | code));
+}
+
+static int key_in(const uint8_t *keys, uint8_t key)
+{
+    for (int i = 0; i < 6; i++) {
+        if (keys[i] == key)
+            return 1;
+    }
+    return 0;
+}
+
+static int key_index(const uint8_t *keys, uint8_t key)
+{
+    for (int i = 0; i < 6; i++) {
+        if (keys[i] == key)
+            return i;
+    }
+    return -1;
+}
+
+static int chord_active(uint8_t mods)
+{
+    int ctrl = mods & (0x01u | 0x10u);
+    int shift = mods & (0x02u | 0x20u);
+    int alt = mods & (0x04u | 0x40u);
+    int gui = mods & (0x08u | 0x80u);
+    return ctrl && shift && alt && !gui;
+}
+
+/* Ctrl+Alt+Shift + R toggles right-click mode; + M cycles mouse scale
+ * 1x -> 2x -> 4x -> 8x -> 1x. Returns 1 if the key was consumed. */
+static int handle_hotkey(uint8_t mods, uint8_t usage)
+{
+    if (!chord_active(mods))
+        return 0;
+    if (usage == 0x15u) {          /* 'r' */
+        uint8_t mode = (right_click_mode == APP_RIGHT_CLICK_CTRL_LEFT) ?
+                       APP_RIGHT_CLICK_REAL : APP_RIGHT_CLICK_CTRL_LEFT;
+        app_set_right_click_mode(mode);
+        settings_changed = 1;
+        return 1;
+    }
+    if (usage == 0x10u) {          /* 'm' */
+        int scale = mouse_scale * 2;
+        if (scale > 8)
+            scale = 1;
+        app_set_mouse_scale(scale);
+        settings_changed = 1;
+        return 1;
+    }
+    return 0;
 }
 
 static void refresh_adb_modifiers(void)
@@ -199,12 +252,15 @@ void app_usb_to_adb_init(void)
         devs[i].protocol = 0;
         devs[i].mods = 0;
         devs[i].buttons = 0;
-        for (int k = 0; k < 6; k++)
+        for (int k = 0; k < 6; k++) {
             devs[i].keys[k] = 0;
+            devs[i].suppressed[k] = 0;
+        }
     }
     for (int i = 0; i < 128; i++)
         key_refs[i] = 0;
     activity = 0;
+    settings_changed = 0;
     mouse_scale = 1;
     right_click_mode = APP_RIGHT_CLICK_CTRL_LEFT;
     synth_ctrl = 0;
@@ -222,6 +278,19 @@ void app_set_mouse_scale(int scale)
     if (scale > 16)
         scale = 16;
     mouse_scale = scale;
+}
+
+int app_get_mouse_scale(void)
+{
+    return mouse_scale;
+}
+
+int app_take_settings_changed(void)
+{
+    if (!settings_changed)
+        return 0;
+    settings_changed = 0;
+    return 1;
 }
 
 void app_set_right_click_mode(uint8_t mode)
@@ -256,8 +325,10 @@ void app_hid_attached(uint8_t id, uint8_t protocol)
     devs[id].protocol = protocol;
     devs[id].mods = 0;
     devs[id].buttons = 0;
-    for (int k = 0; k < 6; k++)
+    for (int k = 0; k < 6; k++) {
         devs[id].keys[k] = 0;
+        devs[id].suppressed[k] = 0;
+    }
 }
 
 void app_hid_detached(uint8_t id)
@@ -270,11 +341,12 @@ void app_hid_detached(uint8_t id)
     if (devs[id].protocol == APP_PROTO_KEYBOARD) {
         for (int k = 0; k < 6; k++) {
             uint8_t key = devs[id].keys[k];
-            if (key != 0) {
+            if (key != 0 && !devs[id].suppressed[k]) {
                 uint8_t code = keymap_usb_to_adb(key);
                 adb_key_release(code);
             }
             devs[id].keys[k] = 0;
+            devs[id].suppressed[k] = 0;
         }
         devs[id].mods = 0;
         devs[id].active = 0;
@@ -288,15 +360,6 @@ void app_hid_detached(uint8_t id)
     }
 }
 
-static int key_in(const uint8_t *keys, uint8_t key)
-{
-    for (int i = 0; i < 6; i++) {
-        if (keys[i] == key)
-            return 1;
-    }
-    return 0;
-}
-
 void app_on_keyboard_report(uint8_t id, uint8_t mods, const uint8_t *keys)
 {
     if (id >= APP_MAX_HID)
@@ -305,23 +368,35 @@ void app_on_keyboard_report(uint8_t id, uint8_t mods, const uint8_t *keys)
         app_hid_attached(id, APP_PROTO_KEYBOARD);
 
     uint8_t old_comb = combined_mods();
+    devs[id].mods = mods;
+    uint8_t new_comb = combined_mods();
 
-    /* Released keys first, then newly pressed keys. */
+    /* Released keys first (skip keys that were intercepted by a hotkey). */
     for (int i = 0; i < 6; i++) {
         uint8_t k = devs[id].keys[i];
-        if (k != 0 && !key_in(keys, k))
+        if (k != 0 && !key_in(keys, k) && !devs[id].suppressed[i])
             adb_key_release(keymap_usb_to_adb(k));
     }
+
+    uint8_t new_supp[6] = {0, 0, 0, 0, 0, 0};
     for (int i = 0; i < 6; i++) {
         uint8_t k = keys[i];
-        if (k != 0 && !key_in(devs[id].keys, k))
+        if (k == 0)
+            continue;
+        int old_idx = key_index(devs[id].keys, k);
+        if (old_idx >= 0) {
+            new_supp[i] = devs[id].suppressed[old_idx];
+        } else if (handle_hotkey(new_comb, k)) {
+            new_supp[i] = 1;       /* consumed; no ADB event for this key */
+        } else {
             adb_key_press(keymap_usb_to_adb(k));
+        }
     }
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 6; i++) {
         devs[id].keys[i] = keys[i];
-    devs[id].mods = mods;
+        devs[id].suppressed[i] = new_supp[i];
+    }
 
-    uint8_t new_comb = combined_mods();
     update_modifiers(old_comb, new_comb);
     activity = 1;
 }

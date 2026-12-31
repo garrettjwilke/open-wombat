@@ -1,14 +1,29 @@
 #ifndef APP_SETTINGS_H
 #define APP_SETTINGS_H
 
+#include <stdint.h>
+
 #include "app/usb_to_adb.h"
 
-/* Compile-time defaults until M4 preferences storage exists. */
-
+/* Compile-time defaults used when no valid saved blob exists. */
 #ifndef SETTINGS_DEFAULT_RIGHT_CLICK_MODE
 #define SETTINGS_DEFAULT_RIGHT_CLICK_MODE APP_RIGHT_CLICK_CTRL_LEFT
 #endif
-
+#ifndef SETTINGS_DEFAULT_MOUSE_SCALE
 #define SETTINGS_DEFAULT_MOUSE_SCALE 1
+#endif
+
+typedef struct {
+    uint8_t right_click_mode;
+    uint8_t mouse_scale;
+} settings_t;
+
+void settings_defaults(settings_t *s);
+
+/* Returns 1 if a valid saved blob was loaded, 0 if defaults were used. */
+int settings_load(settings_t *s);
+
+/* Erase + program the settings page. Returns 0 on success. */
+int settings_save(const settings_t *s);
 
 #endif

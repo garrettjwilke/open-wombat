@@ -145,6 +145,22 @@ mapping was resolved empirically on hardware: RA0 = D3 (LED B), RB7 = D2
 - Build `c3858d0` is the hardware-verified M2 build (tag
   `m2-hardware-verified`).
 
+## M4 settings/inventory notes
+
+- Flash page size on this device is 1 KB (row 128 bytes). Settings use the
+  page at physical `0x1D03F800`..`0x1D03FBFF`, erased to 0xFF, programmed as
+  4 words. NVM registers: NVMCON `0xBF80F400`, CLR `+0x404`, SET `+0x408`,
+  NVMKEY `0xBF80F410`, NVMADDR `0xBF80F420`, NVMDATA `0xBF80F430`
+  (addresses in NVMADDR are physical, e.g. `0x1D03F800`).
+- Unlock sequence used (matching stock `FUN_9d025be4`):
+  `NVMCON = 0x4000 | NVMOP` (0x4004 page erase, 0x4001 word program), ~12 us
+  LVD delay, write `0xAA996655` then `0x556699AA` to NVMKEY, set WR via
+  NVMCONSET (0x8000), wait WR clear, clear WREN via NVMCONCLR (0x4000),
+  check WRERR/LVDERR (0x3000).
+- The app occupies up to ~`0x1D00C500`; the settings page is far above it.
+- Hardware validation of the flash save path is still pending (emulator only
+  so far).
+
 ## Open questions / later work
 
 - Upper 32 KB of SRAM and the 0xA0004000-0xA0007FFF range remain untested.

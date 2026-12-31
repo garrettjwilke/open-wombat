@@ -436,6 +436,12 @@ class WombatEmu:
         self.uc.mmio_map(MMIO_BASE, MMIO_SIZE, self._rd, None, self._wr, None)
         for addr, b in self.hexmem.items():
             self.uc.mem_write(addr & 0x1FFFFFFF, bytes([b]))
+        # Erased flash state for the 2 KB settings area.
+        self.uc.mem_write(0x1D03F800, b"\xff" * 0x800)
+        # Minimal NVM/flash-controller model (word program + 1 KB page erase,
+        # restricted to the settings area).
+        self.nvm = {0x400: 0, 0x410: 0, 0x420: 0, 0x430: 0}
+        self.nvm_key_stage = 0
 
         # Neutralize CP0 instructions and ehb in the emulated flash copy.
         for off in range(0, FLASH_SIZE, 4):
@@ -525,8 +531,55 @@ class WombatEmu:
         return 0
 
     # ---- MMIO ----
+    def _nvm_write(self, off, v):
+        if off == 0x00:                     # NVMCON
+            self.nvm[0x400] = v & 0xFFFFFFFF
+        elif off == 0x04:                   # NVMCONCLR
+            self.nvm[0x400] &= ~v
+        elif off == 0x08:                   # NVMCONSET
+            nv = self.nvm[0x400] | v
+            if (v & 0x8000) and (nv & 0x4000) and self.nvm_key_stage == 2:
+                op = nv & 0xF
+                addr = self.nvm[0x420] & 0x1FFFFFFF
+                err = 0
+                if op == 0x4:               # page erase (settings page only)
+                    if 0x1D03F800 <= addr < 0x1D03FC00 and (addr & 0x3FF) == 0:
+                        self.uc.mem_write(addr, b"\xff" * 1024)
+                    else:
+                        err = 1
+                elif op == 0x1:             # word program (settings area only)
+                    if 0x1D03F800 <= addr < 0x1D040000 and (addr & 3) == 0:
+                        cur = struct.unpack("<I", self.uc.mem_read(addr, 4))[0]
+                        self.uc.mem_write(addr, struct.pack("<I", cur & self.nvm[0x430]))
+                    else:
+                        err = 1
+                nv &= ~0x8000
+                if err:
+                    nv |= 0x2000
+                self.nvm[0x400] = nv
+                self.nvm_key_stage = 0
+            else:
+                self.nvm[0x400] = nv & ~0x8000
+        elif off == 0x10:                   # NVMKEY
+            if v == 0xAA996655:
+                self.nvm_key_stage = 1
+            elif v == 0x556699AA and self.nvm_key_stage == 1:
+                self.nvm_key_stage = 2
+            else:
+                self.nvm_key_stage = 0
+        elif off == 0x20:                   # NVMADDR
+            self.nvm[0x420] = v & 0xFFFFFFFF
+        elif off == 0x30:                   # NVMDATA
+            self.nvm[0x430] = v & 0xFFFFFFFF
+
     def _rd(self, uc, off, size, user):
         a = MMIO_BASE + off
+        mask = (1 << (8 * size)) - 1
+        if 0x1F80F400 <= a < 0x1F80F440:
+            key = a - 0x1F80F000
+            if key == 0x400:
+                return self.nvm[0x400] & mask
+            return self.nvm.get(key, 0) & mask
         if USB <= a < USB + 0x1000:
             if a == U1IR:
                 return self.ir & ((1 << (8 * size)) - 1)
@@ -552,6 +605,9 @@ class WombatEmu:
 
     def _wr(self, uc, off, size, v, user):
         a = MMIO_BASE + off
+        if 0x1F80F400 <= a < 0x1F80F440:
+            self._nvm_write(a - 0x1F80F400, v & 0xFFFFFFFF)
+            return
         if 0x1F886000 <= a < 0x1F886200:
             base = a & ~0xF
             alias = (a >> 2) & 3
