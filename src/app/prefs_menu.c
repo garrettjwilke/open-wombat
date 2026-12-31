@@ -16,8 +16,13 @@
 #include "app/settings.h"
 #include "app/usb_to_adb.h"
 #include "app/version.h"
+#include "pic32/time.h"
 
 #define MENU_TEXT_MAX 384
+/* Classic Mac OS has a small keyboard event queue and drops events if text is
+ * injected at full ADB autopoll speed. Pace one character at a time, waiting
+ * for the previous press+release to be delivered and 50 ms before the next. */
+#define MENU_CHAR_DELAY_US 50000u
 
 enum {
     MENU_IDLE = 0,
@@ -33,6 +38,7 @@ static settings_t menu_orig;
 static char menu_text[MENU_TEXT_MAX];
 static uint16_t menu_len;
 static uint16_t menu_pos;
+static uint32_t next_char_us;
 
 static void put_ch(char c)
 {
@@ -142,6 +148,7 @@ static void rebuild(void)
 {
     build_menu_text();
     menu_pos = 0;
+    next_char_us = time_us();
     menu_state = MENU_TYPING;
 }
 
@@ -178,20 +185,24 @@ void prefs_menu_poll(uint8_t mods)
             return;
         menu_state = MENU_TYPING;
         menu_pos = 0;
+        next_char_us = time_us();
     }
     if (menu_state == MENU_TYPING) {
-        while (menu_pos < menu_len) {
+        if (adb_kbd_events_pending() != 0)
+            return;
+        uint32_t now = time_us();
+        if ((int32_t)(now - next_char_us) < 0)
+            return;
+        if (menu_pos < menu_len) {
             uint8_t code = char_to_adb(menu_text[menu_pos]);
-            if (code == ADB_KEY_NONE) {
-                menu_pos++;
-                continue;
-            }
-            if (!adb_kbd_queue_tap(code))
-                break;
             menu_pos++;
-        }
-        if (menu_pos >= menu_len && adb_kbd_events_pending() == 0)
+            if (code != ADB_KEY_NONE) {
+                (void)adb_kbd_queue_tap(code);
+                next_char_us = now + MENU_CHAR_DELAY_US;
+            }
+        } else {
             menu_state = MENU_READY;
+        }
     }
 }
 

@@ -96,8 +96,10 @@ follow-up build is pending hardware flash):
   (arrow keys ↔ true wheel). Each change previews live and reprints the menu.
   **Return** saves to flash and exits; **Escape** restores the values from
   when the menu opened and exits; **0** previews defaults. Text is typed
-  lowercase with unshifted ADB keys, one character per host keyboard poll;
-  wait for the full menu to finish typing before pressing a menu key.
+  lowercase with unshifted ADB keys, one character at a time (~50 ms apart,
+  waiting for each press+release to be delivered before the next); classic
+  Mac OS drops events if text is sent at full ADB speed. Wait for the full
+  menu to finish typing before pressing a menu key.
 - Defaults: Ctrl+left right click, mouse scale 1x, arrow-key scroll.
 - Note: saving settings erases the first page of the stock preferences
   region. Rolling back to stock firmware may reset stock preferences.

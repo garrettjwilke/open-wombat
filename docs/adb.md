@@ -156,11 +156,16 @@ The Wombat acts as an ADB device when converting USB peripherals to ADB.
     menu (no normal ADB key events); modifier release events still pass so the
     Mac never sees stuck modifiers. Wheel scrolling is ignored while active.
   - The menu text is built in RAM and sent through `adb_kbd_queue_tap()` one
-    character at a time as queue space allows. Only unshifted characters are
-    used (lowercase letters, digits, space, newline, and common punctuation),
-    so no synthetic Shift/register-2 state is needed and every character is
-    an atomic press+release pair. Text types at one character per host
-    `Talk reg0` poll.
+    character at a time. Only unshifted characters are used (lowercase
+    letters, digits, space, newline, and common punctuation), so no synthetic
+    Shift/register-2 state is needed and every character is an atomic
+    press+release pair. After queueing a character the typer waits until the
+    host has drained that pair (`adb_kbd_events_pending() == 0`) and 50 ms
+    (`MENU_CHAR_DELAY_US`) have elapsed before queueing the next one. Without
+    this pacing, continuous full-speed ADB typing overflows the classic Mac
+    OS keyboard event queue and garbles/drops characters after ~60 chars.
+    Menu commands are accepted only once the full text has been delivered
+    and the post-character delay has elapsed.
   - Menu contents:
     ```
     open-wombat 0.6.0 preferences

@@ -9,6 +9,14 @@
 #include "app/keymap.h"
 #include "app/usb_to_adb.h"
 
+/* Host stub for the prefs-menu pacing clock. */
+uint32_t time_us(void)
+{
+    static uint32_t now;
+    now += 1000u;
+    return now;
+}
+
 static uint8_t q_cmd;
 static int q_cmd_valid;
 static uint8_t q_data[4];
