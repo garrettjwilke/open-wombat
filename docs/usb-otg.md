@@ -109,7 +109,10 @@ Host-mode facts relied on:
   IDs, push/pop global state, usage lists/ranges, arrays, and bit offsets.
   Report-protocol mice decode X/Y/Wheel and button ranges; report-protocol
   keyboards decode modifier fields plus key arrays and NKRO bitmaps into a
-  128-key bitmap used by the app (`app_on_keyboard_bitmap()`). The corpus test
+  128-key bitmap used by the app (`app_on_keyboard_bitmap()`); gamepads
+  decode normalized axes, hat and buttons (`hid_decode_gamepad_report`)
+  and map to ADB keyboard/mouse with four built-in profiles (ARROWS, WASD,
+  KEYPAD, FLIGHT; Select + D-pad shortcut selects a profile). The corpus test
   parses all descriptors in `tests/usb-hid-device-report-corpus`.
 - Up to 8 HID interfaces are tracked (keyboard or mouse slots). Each slot has
   its own held-key state and data toggle; callbacks pass the slot index so the

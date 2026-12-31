@@ -81,6 +81,12 @@ typedef struct {
     uint32_t buttons;              /* bit0 left, bit1 right, bit2 middle */
 } hid_mouse_report_t;
 
+typedef struct {
+    int16_t axis[HID_AXIS_COUNT];  /* normalized -127..128 */
+    uint32_t buttons;              /* bit0 = button 1 */
+    int8_t hat;                    /* -1 centered, else 0..7 (0=up) */
+} hid_gamepad_report_t;
+
 /* Parse a HID report descriptor and classify the interface (keyboard, mouse,
  * gamepad) while extracting the fields used by that type. Returns 1 if a
  * recognized device with usable fields was found, else 0. */
@@ -97,5 +103,10 @@ int hid_decode_mouse_report(const hid_report_map_t *map, const uint8_t *report,
 int hid_decode_keyboard_report(const hid_report_map_t *map, const uint8_t *report,
                                int len, uint8_t *mods_out,
                                uint8_t keys_bitmap[16]);
+
+/* Decode one gamepad input report (axes normalized to -127..128, buttons
+ * bitmask, hat -1/0..7). Returns 1 on success. */
+int hid_decode_gamepad_report(const hid_report_map_t *map, const uint8_t *report,
+                              int len, hid_gamepad_report_t *out);
 
 #endif

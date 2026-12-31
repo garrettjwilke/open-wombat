@@ -36,6 +36,7 @@
 #define HID_MODE_BOOT 0
 #define HID_MODE_REPORT_MOUSE 1
 #define HID_MODE_REPORT_KEYBOARD 2
+#define HID_MODE_REPORT_GAMEPAD 3
 
 typedef struct {
     uint8_t present;
@@ -520,6 +521,9 @@ static int enumerate_device(uint8_t new_addr, int allow_hub, int low_speed)
                 continue;
             proto = HID_PROTO_KEYBOARD;
             mode = HID_MODE_REPORT_KEYBOARD;
+        } else if (map.kind == HID_KIND_GAMEPAD) {
+            proto = APP_PROTO_GAMEPAD;
+            mode = HID_MODE_REPORT_GAMEPAD;
         } else {
             continue;
         }
@@ -634,6 +638,10 @@ void usb_host_task(void)
             if (hid_decode_keyboard_report(&hids[i].map, buf, got, &mods,
                                            bitmap))
                 app_on_keyboard_bitmap((uint8_t)i, mods, bitmap);
+        } else if (hids[i].mode == HID_MODE_REPORT_GAMEPAD) {
+            hid_gamepad_report_t gr;
+            if (hid_decode_gamepad_report(&hids[i].map, buf, got, &gr))
+                app_on_gamepad_report((uint8_t)i, &gr);
         } else if (hids[i].protocol == HID_PROTO_KEYBOARD) {
             if (got >= 8) {
                 uint8_t keys[6];

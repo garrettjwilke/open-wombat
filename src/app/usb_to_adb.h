@@ -3,9 +3,12 @@
 
 #include <stdint.h>
 
+#include "usb/hid_report.h"
+
 #define APP_MAX_HID 8
 #define APP_PROTO_KEYBOARD 1
 #define APP_PROTO_MOUSE 2
+#define APP_PROTO_GAMEPAD 3
 
 #define APP_RIGHT_CLICK_CTRL_LEFT 0   /* USB right button -> Ctrl + left click */
 #define APP_RIGHT_CLICK_REAL      1   /* USB right button -> ADB button 2 */
@@ -25,6 +28,7 @@ void app_on_keyboard_bitmap(uint8_t id, uint8_t mods,
                             const uint8_t keys_bitmap[16]);
 void app_on_mouse_report(uint8_t id, uint8_t buttons, int dx, int dy,
                          int wheel);
+void app_on_gamepad_report(uint8_t id, const hid_gamepad_report_t *gp);
 
 /* Mouse movement multiplier (default 1). */
 void app_set_mouse_scale(int scale);

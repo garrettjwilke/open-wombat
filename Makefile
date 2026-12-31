@@ -103,6 +103,7 @@ emu-test: $(HEX)
 	$(EMU_PYTHON) tests/emu/test_m3.py
 	$(EMU_PYTHON) tests/emu/test_m4.py
 	$(EMU_PYTHON) tests/emu/test_m5.py
+	$(EMU_PYTHON) tests/emu/test_m6.py
 
 test: check unit-test emu-test corpus-test
 

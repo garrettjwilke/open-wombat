@@ -83,6 +83,24 @@ static const uint8_t desc_keyboard_nkro[] = {
     0xC0
 };
 
+
+/* Gamepad matching the DualSense USB layout: 6 axes, hat, 15 buttons. */
+static const uint8_t desc_gamepad[] = {
+    0x05, 0x01, 0x09, 0x05, 0xA1, 0x01,
+    0x85, 0x01,
+    0x09, 0x30, 0x09, 0x31, 0x09, 0x32, 0x09, 0x35,
+    0x09, 0x33, 0x09, 0x34,
+    0x15, 0x00, 0x26, 0xFF, 0x00,
+    0x75, 0x08, 0x95, 0x06, 0x81, 0x02,
+    0x05, 0x01, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07,
+    0x75, 0x04, 0x95, 0x01, 0x81, 0x42,
+    0x75, 0x04, 0x95, 0x01, 0x81, 0x03,
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x0F,
+    0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x0F, 0x81, 0x02,
+    0x75, 0x01, 0x95, 0x01, 0x81, 0x03,
+    0xC0
+};
+
 int main(void)
 {
     hid_report_map_t map;
@@ -164,6 +182,35 @@ int main(void)
                                           bitmap));
         assert(mods == 0x04);
         assert((bitmap[0] & 0x10) != 0);
+    }
+
+    {
+        hid_gamepad_report_t gr;
+        assert(hid_parse_report_descriptor(desc_gamepad,
+                                           sizeof(desc_gamepad), &map));
+        assert(map.valid && map.kind == HID_KIND_GAMEPAD &&
+               map.report_id == 1);
+        assert(map.buttons_count == 15);
+        assert(map.axis_mask & (1u << HID_AXIS_X));
+        assert(map.axis_mask & (1u << HID_AXIS_HAT));
+
+        uint8_t g1[10] = {0x01, 0x80, 0x80, 0x80, 0x80, 0, 0,
+                          0x08, 0x00, 0x00};
+        assert(hid_decode_gamepad_report(&map, g1, sizeof(g1), &gr));
+        assert(gr.hat == -1);
+        assert(gr.axis[HID_AXIS_X] >= -1 && gr.axis[HID_AXIS_X] <= 1);
+        assert(gr.axis[HID_AXIS_RX] == -127);
+        assert(gr.buttons == 0);
+
+        uint8_t g2[10] = {0x01, 0xFF, 0x00, 0xFF, 0x00, 0x00, 0xFF,
+                          0x00, 0x03, 0x41};
+        assert(hid_decode_gamepad_report(&map, g2, sizeof(g2), &gr));
+        assert(gr.axis[HID_AXIS_X] > 100 && gr.axis[HID_AXIS_Y] < -100);
+        assert(gr.axis[HID_AXIS_Z] > 100 && gr.axis[HID_AXIS_RZ] < -100);
+        assert(gr.hat == 0);
+        assert(gr.buttons == 0x4103);
+        uint8_t badid[1] = {0x02};
+        assert(!hid_decode_gamepad_report(&map, badid, 1, &gr));
     }
 
     puts("HID report parser tests passed");

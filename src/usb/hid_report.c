@@ -535,3 +535,59 @@ int hid_decode_keyboard_report(const hid_report_map_t *map,
     }
     return 1;
 }
+
+int hid_decode_gamepad_report(const hid_report_map_t *map, const uint8_t *report,
+                              int len, hid_gamepad_report_t *out)
+{
+    for (int i = 0; i < HID_AXIS_COUNT; i++)
+        out->axis[i] = 0;
+    out->buttons = 0;
+    out->hat = -1;
+    if (!map->valid || map->kind != HID_KIND_GAMEPAD)
+        return 0;
+    if (map->report_id) {
+        if (len < 1 || report[0] != map->report_id)
+            return 0;
+    }
+    for (int ai = 0; ai < HID_AXIS_COUNT; ai++) {
+        if (!(map->axis_mask & (1u << ai)))
+            continue;
+        const hid_axis_t *a = &map->u.axes[ai];
+        if (ai == HID_AXIS_HAT) {
+            int32_t h = read_bits(report, len, a->bitpos, a->size, 0);
+            out->hat = (h >= 0 && h <= 7) ? (int8_t)h : (int8_t)-1;
+            continue;
+        }
+        int is_signed = (a->flags & HID_AXIS_FLAG_SIGNED) ? 1 : 0;
+        int32_t raw = read_bits(report, len, a->bitpos, a->size, is_signed);
+        int32_t lo = a->logical_min;
+        int32_t hi = a->logical_max;
+        int32_t norm;
+        if (hi > lo) {
+            if (raw < lo)
+                raw = lo;
+            if (raw > hi)
+                raw = hi;
+            norm = ((raw - lo) * 255) / (hi - lo) - 127;
+        } else {
+            norm = raw;
+        }
+        if (norm < -127)
+            norm = -127;
+        if (norm > 128)
+            norm = 128;
+        out->axis[ai] = (int16_t)norm;
+    }
+    for (int r = 0; r < HID_BUTTON_RANGES; r++) {
+        const hid_button_range_t *br = &map->buttons[r];
+        for (uint32_t i = 0; i < br->count; i++) {
+            uint32_t num = (uint32_t)br->first + i;
+            if (num < 1 || num > 32)
+                continue;
+            uint32_t bit = (uint32_t)br->bitpos + i * br->size;
+            if (read_bits(report, len, bit, br->size, 0))
+                out->buttons |= (1u << (num - 1));
+        }
+    }
+    return 1;
+}
