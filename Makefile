@@ -44,7 +44,7 @@ LDFLAGS := -m elf32ltsmip -T ld/wombat.ld -Map=$(BUILD)/$(TARGET).map
 ELF := $(BUILD)/$(TARGET).elf
 HEX := $(BUILD)/firmware.hex
 
-.PHONY: all check dis unit-test emu-test test clean
+.PHONY: all check dis unit-test emu-test corpus-test test clean
 
 all: $(HEX)
 
@@ -87,6 +87,15 @@ unit-test: | $(BUILD)
 		-o $(BUILD)/test_hid_report
 	$(BUILD)/test_hid_report
 
+# Corpus tests parse real-world HID descriptors from the test submodule.
+corpus-test: | $(BUILD)
+	@test -d tests/usb-hid-device-report-corpus/keyboards || { \
+		echo "corpus submodule missing: run git submodule update --init"; exit 1; }
+	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -Isrc \
+		tests/host/hid_probe.c src/usb/hid_report.c \
+		-o $(BUILD)/hid_probe
+	python3 tests/host/test_hid_corpus.py $(BUILD)/hid_probe
+
 # Emulator tests need the 'unicorn' Python module (present in ../.venv).
 emu-test: $(HEX)
 	$(EMU_PYTHON) tests/emu/test_m1.py
@@ -94,7 +103,7 @@ emu-test: $(HEX)
 	$(EMU_PYTHON) tests/emu/test_m3.py
 	$(EMU_PYTHON) tests/emu/test_m4.py
 
-test: check unit-test emu-test
+test: check unit-test emu-test corpus-test
 
 clean:
 	rm -rf $(BUILD)

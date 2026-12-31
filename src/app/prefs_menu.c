@@ -18,7 +18,7 @@
 #include "app/version.h"
 #include "pic32/time.h"
 
-#define MENU_TEXT_MAX 384
+#define MENU_TEXT_MAX 256
 /* Classic Mac OS has a small keyboard event queue and drops events if text is
  * injected at full ADB autopoll speed. Pace one character at a time, waiting
  * for the previous press+release to be delivered and 70 ms before the next

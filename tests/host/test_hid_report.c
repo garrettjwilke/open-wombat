@@ -51,7 +51,7 @@ static const uint8_t desc_mouse_rid[] = {
     0xC0, 0xC0
 };
 
-/* Keyboard-ish descriptor with no mouse X/Y: parser must reject it. */
+/* Keyboard descriptor: must classify as keyboard, not mouse. */
 static const uint8_t desc_not_mouse[] = {
     0x05, 0x01, 0x09, 0x06, 0xA1, 0x01,
     0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7,
@@ -61,17 +61,23 @@ static const uint8_t desc_not_mouse[] = {
 
 int main(void)
 {
-    hid_mouse_map_t map;
+    hid_report_map_t map;
     hid_mouse_report_t rep;
 
-    assert(hid_parse_mouse_descriptor(desc_mouse, sizeof(desc_mouse), &map));
-    assert(map.valid && map.report_id == 0);
+    assert(hid_parse_report_descriptor(desc_mouse, sizeof(desc_mouse), &map));
+    assert(map.valid && map.kind == HID_KIND_MOUSE && map.report_id == 0);
     assert(map.buttons_count == 3);
-    assert(map.button_bit[0] == 0 && map.button_bit[1] == 1 &&
-           map.button_bit[2] == 2);
-    assert(map.x_bit == 8 && map.x_size == 8 && map.x_signed);
-    assert(map.y_bit == 16 && map.y_size == 8 && map.y_signed);
-    assert(!map.has_wheel);
+    assert(map.buttons[0].first == 1 && map.buttons[0].count == 3 &&
+           map.buttons[0].bitpos == 0 && map.buttons[0].size == 1);
+    assert((map.axis_mask & (1u << HID_AXIS_X)) &&
+           map.u.axes[HID_AXIS_X].bitpos == 8 &&
+           map.u.axes[HID_AXIS_X].size == 8 &&
+           (map.u.axes[HID_AXIS_X].flags & HID_AXIS_FLAG_SIGNED));
+    assert((map.axis_mask & (1u << HID_AXIS_Y)) &&
+           map.u.axes[HID_AXIS_Y].bitpos == 16 &&
+           map.u.axes[HID_AXIS_Y].size == 8 &&
+           (map.u.axes[HID_AXIS_Y].flags & HID_AXIS_FLAG_SIGNED));
+    assert(!(map.axis_mask & (1u << HID_AXIS_WHEEL)));
 
     uint8_t r1[3] = {0x05, 0x10, 0xF6};   /* left+middle, dx=16, dy=-10 */
     assert(hid_decode_mouse_report(&map, r1, sizeof(r1), &rep));
@@ -81,11 +87,13 @@ int main(void)
     assert(hid_decode_mouse_report(&map, r2, sizeof(r2), &rep));
     assert(rep.buttons == 0 && rep.dx == -128 && rep.dy == 127);
 
-    assert(hid_parse_mouse_descriptor(desc_mouse_rid,
-                                      sizeof(desc_mouse_rid), &map));
-    assert(map.valid && map.report_id == 7);
+    assert(hid_parse_report_descriptor(desc_mouse_rid,
+                                       sizeof(desc_mouse_rid), &map));
+    assert(map.valid && map.kind == HID_KIND_MOUSE && map.report_id == 7);
     assert(map.buttons_count == 5);
-    assert(map.x_bit == 16 && map.y_bit == 24 && map.wheel_bit == 32);
+    assert(map.u.axes[HID_AXIS_X].bitpos == 16 &&
+           map.u.axes[HID_AXIS_Y].bitpos == 24 &&
+           map.u.axes[HID_AXIS_WHEEL].bitpos == 32);
 
     uint8_t r3[5] = {0x07, 0x12, 0xFE, 0x05, 0xFF}; /* right+bit4, dx=-2,dy=5, wheel=-1 */
     assert(hid_decode_mouse_report(&map, r3, sizeof(r3), &rep));
@@ -95,8 +103,10 @@ int main(void)
     uint8_t r4[5] = {0x08, 0x12, 0xFE, 0x05, 0xFF}; /* wrong report ID */
     assert(!hid_decode_mouse_report(&map, r4, sizeof(r4), &rep));
 
-    assert(!hid_parse_mouse_descriptor(desc_not_mouse,
+    assert(hid_parse_report_descriptor(desc_not_mouse,
                                        sizeof(desc_not_mouse), &map));
+    assert(map.valid && map.kind == HID_KIND_KEYBOARD);
+    assert(!hid_decode_mouse_report(&map, r1, sizeof(r1), &rep));
 
     puts("HID report parser tests passed");
     return 0;

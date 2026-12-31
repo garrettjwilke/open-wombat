@@ -1,0 +1,3 @@
+[submodule "tests/usb-hid-device-report-corpus"]
+	path = tests/usb-hid-device-report-corpus
+	url = https://github.com/steve-chamberlin/usb-hid-device-report-corpus.git

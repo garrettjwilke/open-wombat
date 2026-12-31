@@ -73,8 +73,10 @@ make test       # runs the unit and emulator tests
 ```
 
 `make test` also needs Python with the `unicorn` package installed (the
-Makefile will use `../.venv/bin/python` if it exists). Other targets are
-`make check`, `make unit-test`, `make emu-test`, `make dis`, and `make clean`.
+Makefile will use `../.venv/bin/python` if it exists), and the HID corpus
+submodule initialized with `git submodule update --init`. Other targets are
+`make check`, `make unit-test`, `make emu-test`, `make corpus-test`,
+`make dis`, and `make clean`.
 
 The firmware is built with clang for `mipsel-unknown-elf` using the linker
 script in `ld/` and a small ELF-to-HEX tool in `tools/`. No MPLAB X, XC32, or
