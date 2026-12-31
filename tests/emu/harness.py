@@ -199,6 +199,88 @@ class USBDevice:
         self.queue.setdefault(ep, []).append(bytes(report))
 
 
+class HubDevice(USBDevice):
+    """Single-level USB 2.0 hub model with children on ports 1..nports."""
+
+    def __init__(self, children, nports=4):
+        dev = bytes.fromhex(
+            "1201" "0002" "09" "00" "01" "40"
+            "3333" "0672" "0000" "01" "02" "00" "01")
+        cfg = bytes.fromhex(
+            "0902" "1900" "01" "01" "00" "e0" "32"
+            "0904" "0000" "01" "09" "00" "01" "00"
+            "0705" "8103" "0100" "0c")
+        self.children = dict(children)
+        self.nports = nports
+        self.ph = 0x32   # bPwrOn2PwrGood = 100 ms
+        super().__init__("hub", dev, cfg, mps0=dev[7])
+
+    def reset(self):
+        super().reset()
+        self.st = [0] * 8
+        self.ch = [0] * 8
+        for child in self.children.values():
+            child.reset()
+
+    def setup(self, rt, rq, val, idx, ln):
+        # Hub class requests handled before generic setup.
+        if rt == 0xA0 and rq == 6 and (val >> 8) == 0x29:
+            return bytes([9, 0x29, self.nports, 0xE9, 0, self.ph, 0x64,
+                          0x02, 0xFF])
+        if rt == 0xA3 and rq == 0:               # GET_STATUS port idx
+            if 1 <= idx <= 8:
+                return struct.pack("<HH", self.st[idx], self.ch[idx])
+            return b"\0\0\0\0"
+        if rt == 0x23 and rq == 3:               # SET_FEATURE port idx
+            if 1 <= idx <= 8:
+                if val == 8:                     # PORT_POWER
+                    self.st[idx] |= 0x100
+                    if idx in self.children and not (self.st[idx] & 1):
+                        self.st[idx] |= 1
+                        self.ch[idx] |= 1
+                elif val == 4:                   # PORT_RESET
+                    if idx in self.children:
+                        self.children[idx].reset()
+                        self.st[idx] |= 2
+                        self.ch[idx] |= 0x10
+            return b""
+        if rt == 0x23 and rq == 1:               # CLEAR_FEATURE port idx
+            if 1 <= idx <= 8:
+                if val >= 16:
+                    self.ch[idx] &= ~(1 << (val - 16))
+                elif val == 8:
+                    self.st[idx] = 0
+                elif val == 1:
+                    self.st[idx] &= ~2
+            return b""
+        if rt in (0x20, 0x23) and rq in (1, 3):
+            return b""
+        return super().setup(rt, rq, val, idx, ln)
+
+    def inp(self, ep):
+        m = 0
+        for p in range(1, self.nports + 1):
+            if self.ch[p]:
+                m |= 1 << (p - 1)
+        if m == 0:
+            return None
+        return bytes([m & 0xFF, (m >> 8) & 0xFF])
+
+    def plug(self, port, child):
+        self.children[port] = child
+        self.st[port] = (self.st[port] | 0x101) & ~0x02
+        self.ch[port] |= 0x01
+
+    def unplug(self, port):
+        self.children.pop(port, None)
+        self.st[port] &= ~0x03
+        self.ch[port] |= 0x01
+
+    def active_children(self):
+        return [self.children[p] for p in range(1, self.nports + 1)
+                if p in self.children and (self.st[p] & 2)]
+
+
 def make_keyboard_device():
     # 18 bytes: bLength..bNumConfigurations (bMaxPacketSize0 = 8)
     dev = bytes.fromhex(
@@ -281,7 +363,7 @@ class VirtualMac:
 
 
 class WombatEmu:
-    def __init__(self, elf_path=None, hex_path=None, device=None):
+    def __init__(self, elf_path=None, hex_path=None, device=None, root=None):
         elf_path = elf_path or os.path.join(ROOT, "build", "open-wombat.elf")
         hex_path = hex_path or os.path.join(ROOT, "build", "firmware.hex")
         self.entry, self.syms = load_elf_symbols(elf_path)
@@ -312,7 +394,7 @@ class WombatEmu:
         self.tx_pp = 0
         self.gpio = {}
         self.log = []
-        self.device = device
+        self.root = root if root is not None else device
         self.mac = VirtualMac()
         self.pc = self.entry
         self.dead = None
@@ -443,8 +525,8 @@ class WombatEmu:
                 self.rx_pp = 0
                 self.tx_pp = 0
             if (v & CON_USBRST) and not (old & CON_USBRST):
-                if self.device:
-                    self.device.reset()
+                if self.root:
+                    self.root.reset()
             if (v & CON_HOSTEN) and not (old & CON_HOSTEN):
                 self.ir |= INT_ATTACH
             return
@@ -459,6 +541,19 @@ class WombatEmu:
         return False
 
     # ---- USB tokens ----
+    def _devices(self):
+        if self.root is None:
+            return []
+        if isinstance(self.root, HubDevice):
+            return [self.root] + self.root.active_children()
+        return [self.root]
+
+    def _find_device(self, addr):
+        for d in self._devices():
+            if d.addr == addr:
+                return d
+        return None
+
     def _bdt_base(self):
         p1 = self.usb.get(U1BDTP1, 0) & 0xFE
         p2 = self.usb.get(U1BDTP2, 0) & 0xFF
@@ -473,12 +568,10 @@ class WombatEmu:
         self.ir |= INT_TRN
         if ((status_word >> 2) & 0xF) == PID_STALL:
             self.ir |= INT_STALL
-        d = self.device
-        if d:
-            if index & 2:
-                self.tx_pp ^= 1
-            else:
-                self.rx_pp ^= 1
+        if index & 2:
+            self.tx_pp ^= 1
+        else:
+            self.rx_pp ^= 1
 
     def _token(self, tok):
         pid = (tok >> 4) & 0xF
@@ -494,8 +587,8 @@ class WombatEmu:
         data1 = 1 if (status_word & BD_DATA01) else 0
         uown = bool(status_word & BD_UOWN)
         buf_addr &= 0x1FFFFFFF
-        d = self.device
-        no_device = (d is None or (addr != d.addr))
+        d = self._find_device(addr)
+        no_device = (d is None)
 
         def finish(pid_result, new_count=None, stall=False):
             bc = count if new_count is None else new_count

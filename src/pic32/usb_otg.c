@@ -154,7 +154,9 @@ void usb_otg_init(void)
     U1BDTP2 = (uint32_t)((BDT_PHYS >> 16) & 0xFFu);
     U1BDTP3 = (uint32_t)((BDT_PHYS >> 24) & 0xFFu);
 
-    U1EP0 = EP_TXEN | EP_RXEN | EP_HSHK;
+    /* Match the stock host setup for endpoint 0: handshake + both
+     * directions, control disable in host mode, hardware NAK retry off. */
+    U1EP0 = EP_RETRYDIS | EP_CONDIS | EP_RXEN | EP_TXEN | EP_HSHK;
     U1ADDR = 0;
 
     U1CON = CON_HOSTEN;

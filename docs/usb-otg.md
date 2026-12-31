@@ -43,8 +43,11 @@ Host-mode facts relied on:
   data toggle is tracked in `src/usb/usb_host.c`.
 - Root port reset holds `U1CON.USBRST` for ~12 ms, releases it and waits
   ~20 ms. `U1OTGCON` enables D+/D- pull-downs and VBUS; `U1PWRC.USBPWR` powers
-  the module. These sequences follow the stock setup pattern and still need
-  real-hardware validation in M2.
+  the module; `U1EP0` uses the stock host value (handshake, TX/RX, control
+  disable, hardware NAK retry off). These sequences follow the stock setup
+  pattern and still need real-hardware validation in M2.
+- `delay_us()` polls the ADB engine while waiting, so port resets and hub
+  power delays do not leave the Mac without ADB responses.
 
 ## Host core (M1)
 
@@ -57,8 +60,22 @@ Host-mode facts relied on:
   interfaces and selects interface 0 on the Launch.
 - Boot keyboard reports: 8 bytes (modifier, reserved, 6 key usages); boot
   mouse reports: 3+ bytes (buttons, dx, dy, optional wheel).
-- Hub support (needed for the Launch's built-in USB7206 hub) and the real ADB
-  bit-bang HAL are M2 work.
+
+## Hub support (M2)
+
+- Root device may be a hub (Launch's built-in hub): GET_DESCRIPTOR(hub) gives
+  `bNbrPorts` and `bPwrOn2PwrGood`; all ports get SET_FEATURE(PORT_POWER), then
+  one `delay_us` power-on wait.
+- Each connected port is cleared of change bits, reset with
+  SET_FEATURE(PORT_RESET), polled via GET_STATUS until enabled, then the
+  downstream device is enumerated at the next free address (2..7). One level
+  of hub is supported; a downstream hub interface is ignored.
+- Hub interrupt IN endpoint is polled in `usb_host_task()`; its port-change
+  bitmap triggers port scanning. Disconnects free HID interfaces and USB
+  addresses; reconnects/replugs reset and enumerate again.
+- HID interfaces are tracked with their device address; polling sets U1ADDR
+  per interface. Up to 6 HID interfaces total (Launch + mouse fits easily).
+- Low-speed devices are not supported yet (treated as full-speed).
 
 ## Emulator harness
 

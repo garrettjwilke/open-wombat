@@ -112,8 +112,13 @@ power indicator.
 - **BDT/RAM layout for the open firmware:** data/bss below `0xA0004000`,
   512-byte BDT at physical `0x4000` (`0xA0004000`), stack top `0xA0007FF0`.
 - **LED behavior observed on stock:** A steady on while connected; B lights
-  while typing/moving the mouse. M1 drives A low (on, active low assumption)
-  when the USB host layer is ready and leaves B off.
+  while typing/moving the mouse. The open firmware drives A low (on, active
+  low assumption) when the USB host layer is ready, and drives B low for ~80 ms
+  after any HID report.
+- **M2 implementation notes:** real RA1 ADB HAL with SRQ support; one-level
+  USB hub support (Launch hub + downstream Launch keyboard/mouse, hotplug);
+  emulator tests cover all of this. Hardware validation of timing/hub/VBUS
+  sequences is the next step.
 - **Emulation:** full ELF runs on Unicorn; USB tokens are modeled at the
   host-mode BD level and ADB at the command-byte level via HAL stubs. See
   `docs/usb-otg.md` and `docs/adb.md`.

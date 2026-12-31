@@ -15,17 +15,17 @@ roadmap and design notes.
 our build, the app starts, runs `.data` init/GPIO code, and alternates LEDs A
 and B. Rollback to stock firmware works.
 
-**M1 is working in the emulator** (no hardware flash yet): the firmware
-enumerates a virtual direct-attached USB boot keyboard/mouse (and the Launch's
-QMK descriptors attached directly), polls HID reports, and exchanges ADB
-commands with a virtual ADB Mac through its ADB device engine. `make emu-test`
-covers keyboard, mouse, modifiers, handler-ID/LED writes, and the Launch MIDI
-composite descriptor set.
+**M1/M2 are working in the emulator**: the firmware enumerates direct HID
+devices and devices behind a one-level USB hub (Launch MIDI/stock composite
+descriptors + mouse), polls HID reports, handles hub hotplug/replug, and
+exchanges ADB commands with a virtual ADB Mac through its ADB device engine.
+`make test` runs the host ADB/SRQ unit test plus the M1 and M2 emulator suites.
 
-Do **not** expect the current build to work as a converter on real hardware
-yet: the real bit-bang ADB transport in `src/pic32/adb_hal.c` is still a stub,
-the USB hub path is not written, and timing/port-reset sequences have not been
-validated on the board. That is M2.
+**M2 hardware bring-up is next (not yet validated on the board):** the real
+RA1 bit-bang ADB transport (`src/pic32/adb_hal.c`), hub class requests, USB
+port-reset/attach timing, and LED A/B behavior are implemented but only the
+emulator has exercised them. Flashing this build is the first hardware test of
+M2; keep a stock firmware zip ready to roll back.
 
 ## Build
 
@@ -39,7 +39,9 @@ Requirements on macOS:
 ```sh
 make            # build/open-wombat.elf and build/firmware.hex
 make check      # re-validate the generated HEX file
-make emu-test   # M1 emulator tests (needs unicorn, e.g. ../.venv/bin/python)
+make unit-test  # host-compiled ADB/SRQ checks
+make emu-test   # emulator tests (needs unicorn, e.g. ../.venv/bin/python)
+make test       # check + unit-test + emu-test
 make dis        # disassemble the ELF
 make clean
 ```
@@ -63,9 +65,12 @@ needed.
 5. Wait about 10 seconds, until A and B blink slowly together.
 6. Disconnect power, remove the drive, and restore the jumper.
 
-Expected result after flashing: the Wombat starts and the two LEDs A and B
-alternate. If it does not start, or the LEDs do not move, reflash a stock
-firmware below.
+Expected result for the M2 build after flashing: LED A turns on steady once
+the USB host layer is ready (within a second or two), LED B pulses on
+keyboard/mouse activity, and typing/moving the mouse should reach the Mac over
+ADB. If LED A never turns on, the USB host side failed; if A is on but typing
+does nothing, the ADB side is not getting through. In either case reflash a
+stock firmware below and report what the LEDs did.
 
 ## Rollback
 

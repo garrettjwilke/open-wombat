@@ -6,15 +6,22 @@ The Wombat acts as an ADB device when converting USB peripherals to ADB.
 
 ## Bus and pin
 
-- ADB data is bit-banged on **RA1** in the stock firmware (`LATACLR` /
-  `TRISASET` bit 1 in `FUN_9d01da90`), with `delay_us()`-style timing:
+- ADB data is bit-banged on **RA1** (`src/pic32/adb_hal.c`): open-drain style
+  drive using `LATACLR` + `TRISACLR` bit 1 to pull low, `TRISASET` bit 1 to
+  release to the external pull-up.
+- CP0 Count is treated as 20 ticks/us (SYSCLK 40 MHz, as the stock code
+  assumes):
   - bit cell 100 us: `0` = low 65 us / high 35 us, `1` = low 35 us / high 65 us
   - host attention ~800 us low, sync high ~65 us
-  - stop bit low ~70 us, stop-to-start (`Tlt`) 140–260 us
-- The real bit-bang HAL is still a stub in M1; the emulator replaces the
-  `adb_hal_*` functions so the protocol engine can be tested first. The
-  hardware implementation lands in M2. Interrupts must be disabled around
-  critical bit timing when the USB host driver is active.
+  - command stop bit low ~70 us; device replies after Tlt ≈ 180 us
+  - device data packet: start bit `1`, bytes MSB first, stop bit ~70 us low
+- SRQ: if `adb_device_srq_wanted(cmd)` says a device has register-0 data that
+  the current command will not service, the HAL extends the host stop bit low
+  to 300 us. This is what makes the Mac switch between keyboard and mouse.
+- The firmware enables no interrupts, so ADB timing is not interrupted by the
+  USB driver. `delay_us()` services `adb_device_poll()` during long USB waits
+  so the ADB side stays responsive during port resets/hub setup. The emulator
+  replaces `adb_hal_*` with byte-level stubs (timing is validated on hardware).
 
 ## Devices and addresses
 

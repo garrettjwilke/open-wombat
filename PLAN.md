@@ -227,7 +227,13 @@ Acceptance:
 - Emulator log matches stock behavior for the basic cases covered by tests.
 - No hardware required for the test suite; `make test` passes.
 
-### M2 — Launch keyboard on hardware
+### M2 — Launch keyboard on hardware  **(implemented + emulator-tested; hardware validation pending)**
+
+Result so far: real RA1 bit-bang ADB HAL (attention/bit decode, Talk reply
+timing, Listen data, SRQ), one-level USB hub class support (power/reset/scan,
+port-change interrupt endpoint, hotplug/replug, address allocation), hub
+emulator model, and `tests/emu/test_m2.py` (Launch MIDI + mouse behind a hub,
+hotplug, replug). Hardware bring-up (flash, LEDs, real ADB timing) is next.
 
 Deliverables:
 - Hub class support (Launch's built-in hub): port power, reset, enumerate

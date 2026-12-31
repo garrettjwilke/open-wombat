@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "pic32/gpio.h"
+#include "pic32/time.h"
 #include "adb/adb_device.h"
 #include "app/usb_to_adb.h"
 #include "usb/usb_host.h"
@@ -43,16 +44,32 @@ int main(void)
     adb_device_init();
     usb_host_init();
 
-    int led_on = 0;
+    int led_a_on = 0;
+    int led_b_on = 0;
+    uint32_t led_b_until = 0;
+    uint32_t now = time_us();
 
     for (;;) {
         usb_host_task();
         adb_device_poll();
 
-        int want = usb_host_ready();
-        if (want != led_on) {
-            led_on = want;
-            gpio_write(GPIOA, LED_A, led_on ? 0 : 1);
+        int want_a = usb_host_ready();
+        if (want_a != led_a_on) {
+            led_a_on = want_a;
+            gpio_write(GPIOA, LED_A, led_a_on ? 0 : 1);
         }
+
+        if (app_take_activity())
+            led_b_until = now + 80000u;     /* ~80 ms activity flash */
+
+        if (led_b_on && (int32_t)(now - led_b_until) >= 0) {
+            led_b_on = 0;
+            gpio_write(GPIOB, LED_B, 1);
+        } else if (!led_b_on && (int32_t)(led_b_until - now) > 0) {
+            led_b_on = 1;
+            gpio_write(GPIOB, LED_B, 0);
+        }
+
+        now = time_us();
     }
 }

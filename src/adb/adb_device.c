@@ -54,6 +54,7 @@ static uint8_t kbd_leds = 0x07;
 
 static int16_t mouse_dx, mouse_dy;
 static uint8_t mouse_buttons;
+static uint8_t mouse_dirty;   /* pending data/button change for SRQ */
 
 static void kbd_queue_clear(void)
 {
@@ -75,6 +76,7 @@ void adb_device_reset(void)
     mouse_dx = 0;
     mouse_dy = 0;
     mouse_buttons = 0;
+    mouse_dirty = 0;
 }
 
 void adb_device_init(void)
@@ -118,6 +120,9 @@ void adb_mouse_add(int dx, int dy, uint8_t buttons)
         ny = -4096;
     mouse_dx = (int16_t)nx;
     mouse_dy = (int16_t)ny;
+    if (dx != 0 || dy != 0 ||
+        (buttons & 0x01u) != (mouse_buttons & 0x01u))
+        mouse_dirty = 1;
     mouse_buttons = buttons & 0x01;
 }
 
@@ -185,6 +190,7 @@ static int mouse_talk(int reg, uint8_t *reply)
         uint8_t btn = (mouse_buttons & 0x01u) ? 0x00u : 0x80u;
         reply[0] = (uint8_t)(btn | ((uint8_t)dy & 0x7Fu));
         reply[1] = (uint8_t)((uint8_t)dx & 0x7Fu);
+        mouse_dirty = (mouse_dx != 0 || mouse_dy != 0) ? 1 : 0;
         return 2;
     }
     case REG3:
@@ -262,6 +268,25 @@ static void adb_handle_command(uint8_t cmd)
             adb_hal_send_data(reply, n);
         return;
     }
+}
+
+int adb_device_srq_wanted(uint8_t cmd)
+{
+    uint8_t addr = (uint8_t)(cmd >> 4);
+    uint8_t op = (uint8_t)((cmd >> 2) & 0x03u);
+    uint8_t reg = (uint8_t)(cmd & 0x03u);
+
+    if ((cmd & 0x0Fu) == 0x00u)   /* SendReset: no SRQ */
+        return 0;
+
+    int kbd_served = (addr == kbd_addr && op == CMD_TALK && reg == REG0);
+    int mouse_served = (addr == mouse_addr && op == CMD_TALK && reg == REG0);
+
+    if (kbd_ev_count > 0 && !kbd_served)
+        return 1;
+    if (mouse_dirty && !mouse_served)
+        return 1;
+    return 0;
 }
 
 void adb_device_poll(void)

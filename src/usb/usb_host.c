@@ -1,10 +1,14 @@
 /*
- * USB host core (M1): direct-attached HID boot keyboard/mouse.
+ * USB host core (M2): root device + one level of external hub.
  *
- * Enumerates one device on the root port, selects all HID boot keyboard and
- * mouse interfaces (protocol 1/2, subclass 1), switches them to boot protocol
- * and polls their interrupt IN endpoints. Hub support (the Launch's built-in
- * hub) comes in M2.
+ * Enumerates the root port device; if it is a HID boot keyboard/mouse it is
+ * used directly (M1 path), if it is a hub it is configured, its ports are
+ * powered/reset, and downstream HID boot devices are enumerated on free USB
+ * addresses. Hub interrupt IN reports trigger port scanning so connect and
+ * disconnect are handled without re-enumerating the whole tree.
+ *
+ * All transfers are polled; delay_us() services the ADB engine so the Mac
+ * keeps seeing ADB devices during longer USB waits.
  */
 
 #include <stdint.h>
@@ -15,111 +19,154 @@
 #include "usb/usb_host.h"
 #include "app/usb_to_adb.h"
 
-#define MAX_HID_IFACES 4
+#define MAX_HID_IFACES 6
+#define MAX_HUBS 2
+#define MAX_ADDR 8                  /* USB addresses 0..7 used here */
 #define CFG_BUF_SIZE 512
 
 #define HID_PROTO_KEYBOARD 1
 #define HID_PROTO_MOUSE 2
 
+#define HUB_FEATURE_PORT_RESET 4
+#define HUB_FEATURE_PORT_POWER 8
+#define HUB_FEATURE_C_PORT_CONNECTION 16
+#define HUB_FEATURE_C_PORT_RESET 20
+
 typedef struct {
     uint8_t present;
+    uint8_t addr;
     uint8_t protocol;
     uint8_t iface;
     uint8_t ep_in;
+    uint8_t pad;
     uint16_t mps;
     uint8_t toggle;
 } hid_iface_t;
 
+typedef struct {
+    uint8_t active;
+    uint8_t addr;
+    uint8_t mps0;
+    uint8_t iface;
+    uint8_t ep_in;
+    uint8_t toggle;
+    uint16_t mps;
+    uint8_t nports;
+    uint8_t port_addr[8];           /* assigned USB address per port, 0 none */
+} hub_t;
+
+typedef struct {
+    uint8_t found;
+    uint8_t iface;
+    uint8_t ep_in;
+    uint16_t mps;
+} hub_cand_t;
+
 static hid_iface_t hids[MAX_HID_IFACES];
-static int nhids;
-static uint8_t ep0_mps;
+static hub_t hubs[MAX_HUBS];
+static uint8_t dev_mps[MAX_ADDR];
+static uint8_t addr_used[MAX_ADDR];
 static uint8_t cfg_buf[CFG_BUF_SIZE];
 static volatile int host_ready;
-static int host_state;      /* 0 = wait for attach, 1 = enumerating/retry */
+static int host_state;
 
-static int hid_add(uint8_t iface, uint8_t protocol, uint8_t ep_in, uint16_t mps)
+/* ---- control helpers (set the target address before every transfer) ---- */
+static int ctrl_in(uint8_t addr, uint8_t mps, uint8_t bm, uint8_t req,
+                   uint16_t val, uint16_t idx, void *data, uint16_t len)
 {
-    for (int i = 0; i < nhids; i++) {
-        if (hids[i].iface == iface && hids[i].protocol == protocol)
-            return 0;
+    usb_otg_set_address(addr);
+    return usb_otg_control(mps, bm, req, val, idx, data, len);
+}
+
+static int ctrl_out(uint8_t addr, uint8_t mps, uint8_t bm, uint8_t req,
+                    uint16_t val, uint16_t idx, const void *data, uint16_t len)
+{
+    usb_otg_set_address(addr);
+    return usb_otg_control(mps, bm, req, val, idx, (void *)data, len);
+}
+
+/* ---- address / device bookkeeping ---- */
+static uint8_t alloc_addr(void)
+{
+    for (uint8_t a = 2; a < MAX_ADDR; a++) {
+        if (!addr_used[a]) {
+            addr_used[a] = 1;
+            return a;
+        }
     }
-    if (nhids >= MAX_HID_IFACES)
-        return -1;
-    hids[nhids].present = 1;
-    hids[nhids].protocol = protocol;
-    hids[nhids].iface = iface;
-    hids[nhids].ep_in = ep_in;
-    hids[nhids].mps = mps;
-    hids[nhids].toggle = 0;
-    nhids++;
     return 0;
 }
 
-static int control_in(uint8_t bm, uint8_t req, uint16_t val, uint16_t idx,
-                      void *data, uint16_t len)
+static void remove_addr(uint8_t addr)
 {
-    return usb_otg_control(ep0_mps, bm, req, val, idx, data, len);
+    for (int i = 0; i < MAX_HID_IFACES; i++) {
+        if (hids[i].present && hids[i].addr == addr)
+            hids[i].present = 0;
+    }
+    for (int i = 0; i < MAX_HUBS; i++) {
+        if (hubs[i].active && hubs[i].addr == addr)
+            hubs[i].active = 0;
+    }
+    if (addr < MAX_ADDR) {
+        addr_used[addr] = 0;
+        dev_mps[addr] = 0;
+    }
 }
 
-static int control_out(uint8_t bm, uint8_t req, uint16_t val, uint16_t idx,
-                       const void *data, uint16_t len)
+/* ---- HID interface bookkeeping ---- */
+static int hid_add(uint8_t addr, uint8_t iface, uint8_t protocol,
+                   uint8_t ep_in, uint16_t mps)
 {
-    return usb_otg_control(ep0_mps, bm, req, val, idx, (void *)data, len);
+    for (int i = 0; i < MAX_HID_IFACES; i++) {
+        if (hids[i].present && hids[i].addr == addr &&
+            hids[i].iface == iface && hids[i].protocol == protocol)
+            return 0;
+    }
+    for (int i = 0; i < MAX_HID_IFACES; i++) {
+        if (!hids[i].present) {
+            hids[i].present = 1;
+            hids[i].addr = addr;
+            hids[i].protocol = protocol;
+            hids[i].iface = iface;
+            hids[i].ep_in = ep_in;
+            hids[i].mps = mps;
+            hids[i].toggle = 0;
+            return 0;
+        }
+    }
+    return -1;
 }
 
-static int enumerate(void)
+static hub_t *hub_alloc(void)
 {
-    uint8_t desc[18];
-    uint8_t cfg9[9];
+    for (int i = 0; i < MAX_HUBS; i++) {
+        if (!hubs[i].active) {
+            for (int p = 0; p < 8; p++)
+                hubs[i].port_addr[p] = 0;
+            hubs[i].active = 1;
+            return &hubs[i];
+        }
+    }
+    return 0;
+}
 
-    nhids = 0;
-    ep0_mps = 8;
-
-    /* First 8 bytes of the device descriptor to learn bMaxPacketSize0. */
-    if (control_in(0x80, 6, 0x0100, 0, desc, 8) != 0)
-        return -1;
-    if (desc[0] < 8 || desc[1] != 1)
-        return -1;
-    ep0_mps = desc[7];
-    if (ep0_mps != 8 && ep0_mps != 16 && ep0_mps != 32 && ep0_mps != 64)
-        return -1;
-
-    /* SET_ADDRESS(1) */
-    if (control_out(0x00, 5, 1, 0, 0, 0) != 0)
-        return -1;
-    usb_otg_set_address(1);
-    delay_us(2000);
-
-    /* Full device descriptor */
-    if (control_in(0x80, 6, 0x0100, 0, desc, sizeof(desc)) != 0)
-        return -1;
-    if (desc[1] != 1)
-        return -1;
-
-    /* Configuration descriptor: header first, then the whole thing. */
-    if (control_in(0x80, 6, 0x0200, 0, cfg9, sizeof(cfg9)) != 0)
-        return -1;
-    if (cfg9[1] != 2 || cfg9[0] < 9)
-        return -1;
-    uint16_t total = (uint16_t)(cfg9[2] | (cfg9[3] << 8));
-    if (total < 9 || total > CFG_BUF_SIZE)
-        return -1;
-    if (control_in(0x80, 6, 0x0200, 0, cfg_buf, total) != 0)
-        return -1;
-    if (cfg_buf[1] != 2)
-        return -1;
-
-    /* Walk descriptors: find HID boot keyboard/mouse interfaces. */
+/* Parse configuration descriptors; add HID interfaces for `addr` and fill
+ * the hub candidate if `cand` is non-NULL. */
+static int parse_config(uint8_t addr, uint16_t total, hub_cand_t *cand)
+{
     uint8_t cur_iface = 0xFF;
-    int cur_proto = 0;
     int cur_is_hid_boot = 0;
+    int cur_is_hub = 0;
+    uint8_t cur_proto = 0;
     uint16_t p = 0;
+
     while (p + 2 <= total) {
         uint8_t blen = cfg_buf[p];
         uint8_t btype = cfg_buf[p + 1];
-        if (blen < 2 || p + blen > total)
+        if (blen < 2 || (uint16_t)(p + blen) > total)
             break;
-        if (btype == 4 && blen >= 9) {           /* interface */
+
+        if (btype == 4 && blen >= 9) {          /* interface */
             cur_iface = cfg_buf[p + 2];
             uint8_t cls = cfg_buf[p + 5];
             uint8_t sub = cfg_buf[p + 6];
@@ -128,43 +175,265 @@ static int enumerate(void)
             cur_is_hid_boot = (cls == 3 && sub == 1 &&
                                (proto == HID_PROTO_KEYBOARD ||
                                 proto == HID_PROTO_MOUSE));
-        } else if (btype == 5 && blen >= 7 && cur_is_hid_boot) {
+            cur_is_hub = (cls == 9);
+            if (cur_is_hub && cand) {
+                cand->found = 1;
+                cand->iface = cur_iface;
+            }
+        } else if (btype == 5 && blen >= 7) {    /* endpoint */
             uint8_t ep_addr = cfg_buf[p + 2];
             uint8_t attrs = cfg_buf[p + 3];
             uint16_t mps = (uint16_t)(cfg_buf[p + 4] |
                                       (cfg_buf[p + 5] << 8));
             if ((ep_addr & 0x80u) && (attrs & 0x03u) == 0x03u) {
                 mps &= 0x07FF;
-                if (mps > 0 && mps < 64)
-                    hid_add(cur_iface, (uint8_t)cur_proto,
-                            (uint8_t)(ep_addr & 0x0Fu), mps);
+                uint8_t ep = (uint8_t)(ep_addr & 0x0Fu);
+                if (cur_is_hid_boot && mps > 0 && mps <= 64) {
+                    if (hid_add(addr, cur_iface, cur_proto, ep, mps) != 0)
+                        return -1;
+                } else if (cur_is_hub && cand) {
+                    cand->ep_in = ep;
+                    cand->mps = mps;
+                }
             }
         }
         p = (uint16_t)(p + blen);
     }
-    if (nhids == 0)
+    return 0;
+}
+
+/* ---- hub class requests ---- */
+static int hub_get_status(hub_t *h, uint8_t port, uint16_t *st, uint16_t *ch)
+{
+    uint8_t b[4];
+    if (ctrl_in(h->addr, h->mps0, 0xA3, 0, 0, port, b, 4) != 0)
+        return -1;
+    *st = (uint16_t)(b[0] | (b[1] << 8));
+    *ch = (uint16_t)(b[2] | (b[3] << 8));
+    return 0;
+}
+
+static void hub_set_feature(hub_t *h, uint8_t feature, uint8_t port)
+{
+    (void)ctrl_out(h->addr, h->mps0, 0x23, 3, feature, port, 0, 0);
+}
+
+static void hub_clear_feature(hub_t *h, uint8_t feature, uint8_t port)
+{
+    (void)ctrl_out(h->addr, h->mps0, 0x23, 1, feature, port, 0, 0);
+}
+
+static int enumerate_device(uint8_t new_addr, int allow_hub);
+
+static void hub_service_port(hub_t *h, uint8_t port)
+{
+    uint16_t st = 0, ch = 0;
+    if (port == 0 || port > h->nports)
+        return;
+    if (hub_get_status(h, port, &st, &ch) != 0)
+        return;
+
+    uint8_t old = h->port_addr[port - 1];
+    if (!(st & 0x0001)) {               /* disconnected */
+        if (old) {
+            remove_addr(old);
+            h->port_addr[port - 1] = 0;
+        }
+        if (ch & 0x0011)
+            hub_clear_feature(h, HUB_FEATURE_C_PORT_CONNECTION, port);
+        if (ch & 0x0010)
+            hub_clear_feature(h, HUB_FEATURE_C_PORT_RESET, port);
+        return;
+    }
+
+    /* Connect change on an already-known port means a replug. */
+    if (old && (ch & 0x0001)) {
+        remove_addr(old);
+        h->port_addr[port - 1] = 0;
+        old = 0;
+    }
+
+    if (old == 0) {
+        hub_clear_feature(h, HUB_FEATURE_C_PORT_CONNECTION, port);
+        hub_clear_feature(h, HUB_FEATURE_C_PORT_RESET, port);
+        hub_set_feature(h, HUB_FEATURE_PORT_RESET, port);
+        delay_us(20000);
+        for (int i = 0; i < 50; i++) {
+            if (hub_get_status(h, port, &st, &ch) != 0)
+                return;
+            if (st & 0x0002)             /* port enabled */
+                break;
+            delay_us(10000);
+        }
+        hub_clear_feature(h, HUB_FEATURE_C_PORT_RESET, port);
+        hub_clear_feature(h, HUB_FEATURE_C_PORT_CONNECTION, port);
+        if (!(st & 0x0001))
+            return;
+        uint8_t a = alloc_addr();
+        if (a == 0)
+            return;
+        if (enumerate_device(a, 0) != 0) {
+            addr_used[a] = 0;
+            dev_mps[a] = 0;
+            return;
+        }
+        h->port_addr[port - 1] = a;
+    } else {
+        if (ch & 0x0011)
+            hub_clear_feature(h, HUB_FEATURE_C_PORT_CONNECTION, port);
+        if (ch & 0x0010)
+            hub_clear_feature(h, HUB_FEATURE_C_PORT_RESET, port);
+    }
+}
+
+static int hub_start(uint8_t addr, uint8_t mps0, const hub_cand_t *cand)
+{
+    hub_t *h = hub_alloc();
+    if (!h)
+        return -1;
+    h->addr = addr;
+    h->mps0 = mps0;
+    h->iface = cand->iface;
+    h->ep_in = cand->ep_in;
+    h->mps = cand->mps;
+    h->toggle = 0;
+    h->nports = 0;
+
+    uint8_t hd[32];
+    for (int i = 0; i < 32; i++)
+        hd[i] = 0;
+    if (ctrl_in(addr, mps0, 0xA0, 6, 0x2900, 0, hd, 32) != 0) {
+        h->active = 0;
+        return -1;
+    }
+    uint8_t nports = hd[2];
+    uint8_t pwr_good = hd[5];
+    if (nports == 0 || nports > 8) {
+        h->active = 0;
+        return -1;
+    }
+    h->nports = nports;
+
+    for (uint8_t p = 1; p <= nports; p++)
+        hub_set_feature(h, HUB_FEATURE_PORT_POWER, p);
+    delay_us((uint32_t)pwr_good * 2000u + 2000u);
+
+    /* Initial scan: reset and enumerate every connected port. */
+    for (uint8_t p = 1; p <= nports; p++)
+        hub_service_port(h, p);
+    return 0;
+}
+
+static void hub_task(hub_t *h)
+{
+    if (!h->active || h->ep_in == 0)
+        return;
+    uint8_t buf[8];
+    uint16_t got = 0;
+    uint16_t max = h->mps;
+    if (max > sizeof(buf))
+        max = sizeof(buf);
+    usb_otg_set_address(h->addr);
+    int r = usb_otg_in(h->ep_in, buf, max, &got, h->toggle);
+    if (r != USB_OK)
+        return;
+    h->toggle ^= 1;
+    for (uint16_t i = 0; i < got; i++) {
+        uint8_t bits = buf[i];
+        for (int b = 0; b < 8; b++) {
+            if (bits & (1u << b)) {
+                uint8_t port = (uint8_t)(i * 8 + b + 1);
+                if (port <= h->nports)
+                    hub_service_port(h, port);
+            }
+        }
+    }
+}
+
+/* ---- device enumeration ---- */
+static int enumerate_device(uint8_t new_addr, int allow_hub)
+{
+    uint8_t desc[18];
+    uint8_t cfg9[9];
+    uint16_t total;
+    uint8_t mps = 8;
+    hub_cand_t cand;
+
+    cand.found = 0;
+    cand.iface = 0;
+    cand.ep_in = 0;
+    cand.mps = 0;
+
+    if (ctrl_in(0, mps, 0x80, 6, 0x0100, 0, desc, 8) != 0)
+        return -1;
+    if (desc[0] < 8 || desc[1] != 1)
+        return -1;
+    mps = desc[7];
+    if (mps != 8 && mps != 16 && mps != 32 && mps != 64)
         return -1;
 
-    /* SET_CONFIGURATION(configuration value 1) */
-    if (control_out(0x00, 9, 1, 0, 0, 0) != 0)
+    if (ctrl_out(0, mps, 0x00, 5, new_addr, 0, 0, 0) != 0)
         return -1;
+    usb_otg_set_address(new_addr);
+    delay_us(2000);
+    addr_used[new_addr] = 1;
+    dev_mps[new_addr] = mps;
+
+    if (ctrl_in(new_addr, mps, 0x80, 6, 0x0100, 0, desc, sizeof(desc)) != 0)
+        goto fail;
+    if (desc[1] != 1)
+        goto fail;
+    if (ctrl_in(new_addr, mps, 0x80, 6, 0x0200, 0, cfg9, sizeof(cfg9)) != 0)
+        goto fail;
+    if (cfg9[1] != 2 || cfg9[0] < 9)
+        goto fail;
+    total = (uint16_t)(cfg9[2] | (cfg9[3] << 8));
+    if (total < 9 || total > CFG_BUF_SIZE)
+        goto fail;
+    if (ctrl_in(new_addr, mps, 0x80, 6, 0x0200, 0, cfg_buf, total) != 0)
+        goto fail;
+    if (cfg_buf[1] != 2)
+        goto fail;
+    if (parse_config(new_addr, total, allow_hub ? &cand : 0) != 0)
+        goto fail;
+
+    uint8_t cfgval = cfg_buf[5] ? cfg_buf[5] : 1;
+    if (ctrl_out(new_addr, mps, 0x00, 9, cfgval, 0, 0, 0) != 0)
+        goto fail;
     delay_us(2000);
 
-    /* HID class requests for each selected interface. */
-    for (int i = 0; i < nhids; i++) {
-        uint8_t iface = hids[i].iface;
-        if (control_out(0x21, 0x0B, 0, iface, 0, 0) != 0) /* SET_PROTOCOL boot */
-            return -1;
-        (void)control_out(0x21, 0x0A, 0, iface, 0, 0);   /* SET_IDLE 0 */
+    for (int i = 0; i < MAX_HID_IFACES; i++) {
+        if (!hids[i].present || hids[i].addr != new_addr)
+            continue;
+        if (ctrl_out(new_addr, mps, 0x21, 0x0B, 0, hids[i].iface, 0, 0) != 0)
+            goto fail;
+        (void)ctrl_out(new_addr, mps, 0x21, 0x0A, 0, hids[i].iface, 0, 0);
+    }
+
+    if (cand.found && allow_hub) {
+        if (hub_start(new_addr, mps, &cand) != 0)
+            goto fail;
     }
     return 0;
+
+fail:
+    remove_addr(new_addr);
+    return -1;
 }
 
 void usb_host_init(void)
 {
     host_ready = 0;
     host_state = 0;
-    nhids = 0;
+    for (int i = 0; i < MAX_HID_IFACES; i++)
+        hids[i].present = 0;
+    for (int i = 0; i < MAX_HUBS; i++)
+        hubs[i].active = 0;
+    for (int i = 0; i < MAX_ADDR; i++) {
+        addr_used[i] = 0;
+        dev_mps[i] = 0;
+    }
+    addr_used[1] = 1;
     usb_otg_init();
 }
 
@@ -178,7 +447,9 @@ void usb_host_task(void)
             host_state = 1;
         }
         usb_otg_port_reset();
-        if (enumerate() != 0) {
+        addr_used[1] = 1;
+        if (enumerate_device(1, 1) != 0) {
+            addr_used[1] = 1;
             delay_us(50000);
             return;
         }
@@ -186,15 +457,17 @@ void usb_host_task(void)
         host_state = 2;
     }
 
-    for (int i = 0; i < nhids; i++) {
+    /* Poll HID interrupt IN endpoints on all devices. */
+    for (int i = 0; i < MAX_HID_IFACES; i++) {
+        if (!hids[i].present)
+            continue;
         uint8_t buf[32];
         uint16_t max = hids[i].mps;
         uint16_t got = 0;
-
         if (max > sizeof(buf))
             max = sizeof(buf);
-        int r = usb_otg_in(hids[i].ep_in, buf, max, &got,
-                           hids[i].toggle);
+        usb_otg_set_address(hids[i].addr);
+        int r = usb_otg_in(hids[i].ep_in, buf, max, &got, hids[i].toggle);
         if (r != USB_OK)
             continue;
         hids[i].toggle ^= 1;
@@ -213,6 +486,9 @@ void usb_host_task(void)
                 app_on_mouse_report(buf[0], (int8_t)buf[1], (int8_t)buf[2]);
         }
     }
+
+    for (int i = 0; i < MAX_HUBS; i++)
+        hub_task(&hubs[i]);
 }
 
 int usb_host_ready(void)

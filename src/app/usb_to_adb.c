@@ -10,12 +10,22 @@
 
 static uint8_t prev_mods;
 static uint8_t prev_keys[6];
+static volatile uint8_t activity;
 
 void app_usb_to_adb_init(void)
 {
     prev_mods = 0;
     for (int i = 0; i < 6; i++)
         prev_keys[i] = 0;
+    activity = 0;
+}
+
+int app_take_activity(void)
+{
+    if (!activity)
+        return 0;
+    activity = 0;
+    return 1;
 }
 
 static int key_in(const uint8_t *keys, uint8_t key)
@@ -30,6 +40,8 @@ static int key_in(const uint8_t *keys, uint8_t key)
 void app_on_keyboard_report(uint8_t mods, const uint8_t *keys)
 {
     uint8_t changed = (uint8_t)(prev_mods ^ mods);
+
+    activity = 1;
 
     /* Modifier key changes become ADB key events too. */
     for (int bit = 0; bit < 8; bit++) {
@@ -69,6 +81,7 @@ void app_on_keyboard_report(uint8_t mods, const uint8_t *keys)
 
 void app_on_mouse_report(uint8_t buttons, int8_t dx, int8_t dy)
 {
+    activity = 1;
     adb_mouse_add(dx, dy, buttons);
 }
 
