@@ -15,7 +15,7 @@
 #include "pic32/usb_otg.h"
 #include "pic32/time.h"
 
-#define BDT_PHYS 0x4000u
+#define BDT_PHYS 0x0800u        /* same BDT address the stock firmware uses */
 
 typedef struct {
     volatile uint32_t status;

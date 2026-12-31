@@ -16,10 +16,10 @@ ENTRY(_reset)
 MEMORY
 {
     app (rx)  : ORIGIN = 0x9D007000, LENGTH = 0x38800
-    /* Use the lower 32 KB for now, matching the stock firmware's stack/gp
-     * range. The upper 32 KB of the 64 KB SRAM has not been validated on
-     * hardware yet. */
-    ram (rwx) : ORIGIN = 0xA0000000, LENGTH = 0x8000
+    /* Stay inside the first 16 KB of SRAM for data/bss/stack, matching the
+     * stock firmware's stack top (0xA0003FF0). Memory above this is not used
+     * until its usability on the board is confirmed. */
+    ram (rwx) : ORIGIN = 0xA0000000, LENGTH = 0x4000
 }
 
 SECTIONS
@@ -67,12 +67,13 @@ SECTIONS
         _bss_end = .;
     } > ram
 
-    _stack_top = ORIGIN(ram) + LENGTH(ram) - 16;
-    _gp        = ORIGIN(ram) + LENGTH(ram) - 0x20;
+    _stack_top = 0xA0003FF0;        /* same as the stock firmware */
+    _gp        = 0xA0003FE0;
 
     /* The USB host driver keeps its buffer descriptor table at physical
-     * 0x4000 (virtual 0xA0004000, 512 bytes). Data/bss must stay below it. */
-    ASSERT(_bss_end <= 0xA0004000, "data/bss overlap the USB BDT at 0xA0004000")
+     * 0x0800 (virtual 0xA0000800, 512 bytes), like the stock firmware.
+     * Data/bss must stay below it. */
+    ASSERT(_bss_end <= 0xA0000800, "data/bss overlap the USB BDT at 0xA0000800")
 
     /DISCARD/ :
     {

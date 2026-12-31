@@ -34,6 +34,14 @@ _general_exception:
     .globl _reset
     .type _reset, @function
 _reset:
+    /* Very early beacon: drive RA0 (LED A) low before touching the stack or
+     * CP0 setup. If the board ever hangs in startup, LED A still lights. */
+    lui   $t0, 0xbf88
+    addiu $t1, $zero, 1
+    sw    $t1, 0x6004($t0)      /* ANSELACLR: RA0 digital */
+    sw    $t1, 0x6034($t0)      /* LATACLR: RA0 low */
+    sw    $t1, 0x6014($t0)      /* TRISACLR: RA0 output */
+
     /* Stack grows down from _stack_top; gp set for completeness (-G0). */
     lui   $gp, %hi(_gp)
     addiu $gp, $gp, %lo(_gp)
