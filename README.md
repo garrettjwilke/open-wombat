@@ -96,7 +96,7 @@ follow-up build is pending hardware flash):
   (arrow keys ↔ true wheel). Each change previews live and reprints the menu.
   **Return** saves to flash and exits; **Escape** restores the values from
   when the menu opened and exits; **0** previews defaults. Text is typed
-  lowercase with unshifted ADB keys, one character at a time (~50 ms apart,
+  lowercase with unshifted ADB keys, one character at a time (~70 ms apart,
   waiting for each press+release to be delivered before the next); classic
   Mac OS drops events if text is sent at full ADB speed. Wait for the full
   menu to finish typing before pressing a menu key.

@@ -301,7 +301,7 @@ and Escape restores the pre-menu values and exits. Non-modifier keyboard
 input is intercepted while the menu is active; the menu uses unshifted,
 lowercase characters queued as atomic press+release pairs so it cannot stick
 keys or need synthetic Shift state. Text is paced one character at a time:
-wait for the press+release pair to be consumed and 50 ms between characters,
+wait for the press+release pair to be consumed and 70 ms between characters,
 because classic Mac OS drops keyboard events when text is injected at full
 ADB autopoll speed (observed on hardware as garbling after ~60 chars).
 Emulator tests cover the printed text, live preview, CRC/save/no-save on
