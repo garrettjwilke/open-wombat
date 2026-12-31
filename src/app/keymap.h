@@ -14,6 +14,8 @@
 #define ADB_KEY_RIGHT_SHIFT  0x7B
 #define ADB_KEY_RIGHT_OPTION 0x7C
 #define ADB_KEY_RIGHT_CTRL   0x7D
+#define ADB_KEY_DOWN         0x3D
+#define ADB_KEY_UP           0x3E
 
 /* USB HID keyboard usage (not modifiers) -> ADB keycode, or ADB_KEY_NONE. */
 uint8_t keymap_usb_to_adb(uint8_t usage);

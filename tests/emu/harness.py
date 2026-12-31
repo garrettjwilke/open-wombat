@@ -827,8 +827,11 @@ def kbd_report(mods=0, keys=()):
     return bytes(r)
 
 
-def mouse_report(buttons, dx, dy):
-    return bytes([buttons & 0xFF, dx & 0xFF, dy & 0xFF])
+def mouse_report(buttons, dx, dy, wheel=None):
+    b = bytes([buttons & 0xFF, dx & 0xFF, dy & 0xFF])
+    if wheel is None:
+        return b
+    return b + bytes([wheel & 0xFF])
 
 
 def setup_keyboard():

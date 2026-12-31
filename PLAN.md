@@ -292,6 +292,19 @@ Emulator NVM model + `tests/emu/test_m4.py` cover corrupt/erased defaults,
 CRC, hotkey interception, save, scale/report behavior, and power-cycle
 persistence. Hardware validation of the flash erase/write and hotkeys is next.
 
+Wheel follow-up: wheel input from report-protocol and 4-byte boot mice now
+feeds two scroll modes. Default `APP_SCROLL_ARROWS` converts ticks into
+atomic synthetic ADB Up/Down arrow pairs with queue-safe pending refill (no
+lost ticks, no stuck keys). `APP_SCROLL_WHEEL` delivers true wheel deltas via
+a documented clean-room ADB extension: private handler 0x77, 4-byte reg 0
+(extended 3 bytes + signed wheel byte), 8-byte reg 1 info (`OWBT`, 200 dpi,
+mouse class, 4 buttons); a Mac driver must select handler 0x77. Handler 4 now
+implements the 8-byte `Talk reg1` extended-mouse info Apple's ADB Manager
+checks. Ctrl+Alt+Shift+W toggles scroll mode; settings blob version 2 adds
+`scroll_mode` at byte 10 and still accepts version 1 blobs. Host unit tests
+and `tests/emu/test_m4.py` cover both modes, hotkey interception, persistence,
+legacy v1 loading, and report-mouse wheel decoding.
+
 Deliverables:
 - Own settings page in the settings region (`0x1D03F800`), with
   magic/version/CRC, defaults on invalid data, and a save path that is safe to

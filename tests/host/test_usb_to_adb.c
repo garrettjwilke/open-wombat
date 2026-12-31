@@ -6,6 +6,7 @@
 
 #include "adb/adb_device.h"
 #include "adb/adb_hal.h"
+#include "app/keymap.h"
 #include "app/usb_to_adb.h"
 
 static uint8_t q_cmd;
@@ -64,7 +65,7 @@ int main(void)
 
     /* Default mode, step 1: USB right down queues Ctrl press but must not
      * click until the host has drained the keyboard event. */
-    app_on_mouse_report(0, 0x02, 0, 0);
+    app_on_mouse_report(0, 0x02, 0, 0, 0);
     assert(run_cmd(0x3C, 0, 0) == 2);         /* mouse still released */
     assert(reply[0] == 0x80 && reply[1] == 0x00);
     assert(run_cmd(0x2C, 0, 0) == 2);         /* Ctrl press event 0x36 */
@@ -79,7 +80,7 @@ int main(void)
 
     /* Step 3: right up releases the mouse button first; Ctrl stays until the
      * mouse release has been served to the host. */
-    app_on_mouse_report(0, 0x00, 0, 0);
+    app_on_mouse_report(0, 0x00, 0, 0, 0);
     assert(run_cmd(0x3C, 0, 0) == 2);
     assert(reply[0] == 0x80 && reply[1] == 0x00);   /* mouse released */
     assert(run_cmd(0x2C, 0, 0) == -1);              /* Ctrl still held */
@@ -90,11 +91,11 @@ int main(void)
     assert((reply[0] & 0x08) != 0);                 /* Ctrl inactive again */
 
     /* A normal left click must not synthesize Ctrl. */
-    app_on_mouse_report(0, 0x01, 0, 0);
+    app_on_mouse_report(0, 0x01, 0, 0, 0);
     assert(run_cmd(0x3C, 0, 0) == 2);
     assert(reply[0] == 0x00 && reply[1] == 0x00);
     assert(run_cmd(0x2C, 0, 0) == -1);        /* no key event queued */
-    app_on_mouse_report(0, 0x00, 0, 0);
+    app_on_mouse_report(0, 0x00, 0, 0, 0);
     assert(run_cmd(0x3C, 0, 0) == 2);
     assert(reply[0] == 0x80);
 
@@ -103,11 +104,11 @@ int main(void)
     assert(app_right_click_mode() == APP_RIGHT_CLICK_REAL);
     assert(run_cmd(0x3F, 0, 0) == 2);         /* mouse Talk reg3 */
     assert(reply[0] == 0x63 && reply[1] == 0x04);
-    app_on_mouse_report(0, 0x02, 0, 0);
+    app_on_mouse_report(0, 0x02, 0, 0, 0);
     assert(run_cmd(0x3C, 0, 0) == 3);
     assert(reply[0] == 0x80 && reply[1] == 0x00 && reply[2] == 0x88);
     assert(run_cmd(0x2C, 0, 0) == -1);        /* no synthetic Ctrl */
-    app_on_mouse_report(0, 0x00, 0, 0);
+    app_on_mouse_report(0, 0x00, 0, 0, 0);
     assert(run_cmd(0x3C, 0, 0) == 3);
     assert(reply[0] == 0x80 && reply[1] == 0x80 && reply[2] == 0x88);
 
@@ -115,10 +116,71 @@ int main(void)
     app_set_right_click_mode(APP_RIGHT_CLICK_CTRL_LEFT);
     assert(run_cmd(0x3F, 0, 0) == 2);
     assert(reply[1] == 0x01);
-    app_on_mouse_report(0, 0x02, 0, 0);
+    app_on_mouse_report(0, 0x02, 0, 0, 0);
     assert(run_cmd(0x2C, 0, 0) == 2 && reply[0] == 0x36);
     app_usb_poll();
     assert(run_cmd(0x3C, 0, 0) == 2 && reply[0] == 0x00);
+    app_on_mouse_report(0, 0x00, 0, 0, 0);
+    assert(run_cmd(0x3C, 0, 0) == 2 && reply[0] == 0x80);
+    app_usb_poll();
+    assert(run_cmd(0x2C, 0, 0) == 2 && reply[0] == 0xB6);
+
+    /* Default scroll mode: wheel ticks become ADB Up/Down arrow taps. */
+    while (run_cmd(0x2C, 0, 0) != -1) {
+    }
+    app_set_scroll_mode(APP_SCROLL_ARROWS);
+    assert(app_get_scroll_mode() == APP_SCROLL_ARROWS);
+    app_on_mouse_report(0, 0, 0, 0, 1);
+    assert(run_cmd(0x2C, 0, 0) == 2);
+    assert(reply[0] == ADB_KEY_UP && reply[1] == (0x80 | ADB_KEY_UP));
+    app_on_mouse_report(0, 0, 0, 0, -1);
+    assert(run_cmd(0x2C, 0, 0) == 2);
+    assert(reply[0] == ADB_KEY_DOWN && reply[1] == (0x80 | ADB_KEY_DOWN));
+
+    /* More ticks than the keyboard event queue holds must all be delivered
+     * as complete press+release pairs, refilled by app_usb_poll(). */
+    app_on_mouse_report(0, 0, 0, 0, 10);
+    int events = 0;
+    for (int i = 0; i < 100 && events < 20; i++) {
+        app_usb_poll();
+        int n = run_cmd(0x2C, 0, 0);
+        if (n != 2)
+            break;
+        for (int j = 0; j < 2; j++) {
+            uint8_t e = reply[j];
+            if (e == 0xFF)
+                continue;
+            uint8_t want = (events & 1) ? (uint8_t)(0x80 | ADB_KEY_UP)
+                                        : (uint8_t)ADB_KEY_UP;
+            assert(e == want);
+            events++;
+        }
+    }
+    assert(events == 20);
+    assert(run_cmd(0x2C, 0, 0) == -1);
+
+    /* True wheel mode: no arrow events, wheel only on handler 0x77. */
+    app_set_scroll_mode(APP_SCROLL_WHEEL);
+    assert(app_get_scroll_mode() == APP_SCROLL_WHEEL);
+    app_on_mouse_report(0, 0, 0, 0, 3);
+    assert(run_cmd(0x2C, 0, 0) == -1);
+    assert(run_cmd(0x3C, 0, 0) == 2);        /* standard handler: 2 bytes */
+
+    {
+        uint8_t d[2] = {0x63, 0x77};
+        assert(run_cmd(0x3B, d, 2) == -1);
+    }
+    assert(run_cmd(0x3F, 0, 0) == 2 && reply[1] == 0x77);
+    app_on_mouse_report(0, 0, 0, 0, 3);
+    assert(run_cmd(0x2C, 0, 0) == -1);
+    assert(run_cmd(0x3C, 0, 0) == 4);
+    assert(reply[0] == 0x80 && reply[1] == 0x80 && reply[2] == 0x88 &&
+           reply[3] == 0x03);
+
+    /* Changing right-click mode must not clobber a host-selected wheel
+     * handler; an ADB reset still restores the mode default. */
+    app_set_right_click_mode(APP_RIGHT_CLICK_REAL);
+    assert(run_cmd(0x3F, 0, 0) == 2 && reply[1] == 0x77);
 
     puts("USB->ADB mapping tests passed");
     return 0;

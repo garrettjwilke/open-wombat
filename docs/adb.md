@@ -54,13 +54,30 @@ The Wombat acts as an ADB device when converting USB peripherals to ADB.
   LED bits.
 - **Reg 3:** status/handler ID as described above.
 
-## Mouse register
+## Mouse registers
 
-- **Reg 0:** 2 bytes. Bit 15 = button released (1) / pressed (0);
-  bits 14..8 = Y delta (7-bit two's complement, negative = up);
+- **Reg 0 (handler 1, classic):** 2 bytes. Bit 15 = button released (1) /
+  pressed (0); bits 14..8 = Y delta (7-bit two's complement, negative = up);
   bits 6..0 = X delta (7-bit two's complement, negative = left). Deltas
   accumulate between polls; values outside -64..63 are left for the next
   report.
+- **Reg 0 (handler 4, Apple Extended Mouse):** 3 bytes:
+  byte 0 = left button + Y low 7 bits, byte 1 = right button + X low 7 bits,
+  byte 2 = middle button (bit 7) | Y high 3 bits (6..4) | fourth button
+  (bit 3) | X high 3 bits (2..0). Buttons are active low.
+- **Reg 0 (handler 0x77, open-wombat wheel extension):** 4 bytes: the same
+  3 extended bytes followed by byte 3 = signed 8-bit wheel delta
+  (two's complement; positive = wheel up/away). Accumulated wheel is clamped
+  to -127..127. This handler is private/unregistered; a host driver must
+  select it with `Listen reg3` (for example bytes `0x63, 0x77`) and read
+  4-byte reports. Wheel deltas are dropped while handler 1/4 is active so the
+  mouse never strands SRQ; an ADB reset returns the mouse to the configured
+  default handler (1 or 4), so a driver re-selects 0x77 after resets.
+- **Reg 1 (handler 4 or 0x77):** 8-byte extended mouse info:
+  `O W B T` signature, resolution 200 units/inch (little endian `C8 00`),
+  device class 1 (mouse), button count 4. `Talk reg1` returns no data for
+  handler 1. The 8-byte reply is what Apple's ADB Manager / AppleADBMouse
+  checks before accepting a handler-4 extended mouse.
 - **Reg 3:** status/handler ID.
 
 ## USB HID mapping (`src/app/keymap.c`)
@@ -80,7 +97,20 @@ The Wombat acts as an ADB device when converting USB peripherals to ADB.
 - Multiple mice combine movement (deltas add) and buttons are the OR across
   mice (bits 0..3 = left, right, middle, fourth). A mouse disconnect releases
   buttons no other mouse holds. Boot and report-protocol mice both feed the
-  same path. Wheel is decoded by the report parser but not yet mapped.
+  same path. Wheel comes from the HID report parser (`Usage 0x38`) and from a
+  4th byte on boot-mouse reports when present.
+- **Scroll-wheel modes** (`app_set_scroll_mode`, default `APP_SCROLL_ARROWS`):
+  - `APP_SCROLL_ARROWS`: each USB wheel tick queues an ADB Up arrow
+    (keycode 0x3E) for positive/up or Down arrow (0x3D) for negative/down as
+    an atomic press+release pair in the keyboard event queue. If the queue is
+    full, remaining ticks are held in `scroll_pending` and fed as the host
+    drains events, so ticks are not lost and keys cannot stick. This is the
+    stock-Wombat-style behavior and works on a classic Mac with no driver.
+  - `APP_SCROLL_WHEEL`: wheel deltas are passed to `adb_mouse_add_wheel()`
+    and delivered only through handler 0x77 byte 3 (the open-wombat wheel
+    extension above). Without a Mac driver that selects handler 0x77, wheel
+    input in this mode does nothing (it does not send arrow keys). This is
+    the "true mouse wheel" mode.
 - **Right-click modes** (`app_set_right_click_mode`):
   - `APP_RIGHT_CLICK_CTRL_LEFT` (default): USB right button synthesizes an
     ADB Control key press (keycode 0x36, keyboard reg2 Control bit) followed
@@ -113,15 +143,19 @@ The Wombat acts as an ADB device when converting USB peripherals to ADB.
   keyboard) and Command is not held:
   - **R** toggles right-click mode (Ctrl+left ↔ real button 2).
   - **M** cycles mouse scale 1x → 2x → 4x → 8x → 1x.
-  The command key press/release is consumed (no ADB key event for R/M); the
+  - **W** toggles scroll mode (arrow-key simulation ↔ handler 0x77 true wheel).
+  The command key press/release is consumed (no ADB key event for R/M/W); the
   modifier keys themselves still produce normal modifier events. Changes are
   saved immediately.
 - **Saved settings:** `src/app/settings.c` reads/writes a 16-byte blob at
   physical `0x1D03F800` (first 1 KB page of the stock preferences area):
-  magic `0x4F574234`, version 1, size 16, `right_click_mode`, `mouse_scale`,
-  reserved, CRC32 over the first 12 bytes. Erased/corrupt/invalid data loads
+  magic `0x4F574234`, version 2, size 16, `right_click_mode` (byte 8),
+  `mouse_scale` (byte 9), `scroll_mode` (byte 10), reserved (byte 11), CRC32
+  over the first 12 bytes (bytes 12..15). Erased/corrupt/invalid data loads
   compile-time defaults (`SETTINGS_DEFAULT_*` in `src/app/settings.h`:
-  Ctrl+left, 1x). Saving erases the 1 KB page and programs the blob as four
-  words through the PIC32 flash controller (`src/pic32/flash.c`), then
-  verifies readback. Stock firmware preferences in that page are replaced;
-  stock should treat the area as invalid and reset its own preferences.
+  Ctrl+left, 1x, arrow-key scroll). Version 1 blobs from the earlier M4 build
+  still load with the default scroll mode. Saving erases the 1 KB page and
+  programs the blob as four words through the PIC32 flash controller
+  (`src/pic32/flash.c`), then verifies readback. Stock firmware preferences
+  in that page are replaced; stock should treat the area as invalid and reset
+  its own preferences.

@@ -62,6 +62,7 @@ int main(void)
     adb_device_init();
     app_set_right_click_mode(cfg.right_click_mode);
     app_set_mouse_scale(cfg.mouse_scale);
+    app_set_scroll_mode(cfg.scroll_mode);
     usb_host_init();
 
     int led_a_on = 1, led_b_on = 0;
@@ -79,6 +80,7 @@ int main(void)
             settings_t s;
             s.right_click_mode = app_right_click_mode();
             s.mouse_scale = (uint8_t)app_get_mouse_scale();
+            s.scroll_mode = app_get_scroll_mode();
             (void)settings_save(&s);
         }
 

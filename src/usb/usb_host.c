@@ -600,7 +600,8 @@ void usb_host_task(void)
         if (hids[i].mode == HID_MODE_REPORT_MOUSE) {
             hid_mouse_report_t mr;
             if (hid_decode_mouse_report(&hids[i].map, buf, got, &mr))
-                app_on_mouse_report((uint8_t)i, mr.buttons, mr.dx, mr.dy);
+                app_on_mouse_report((uint8_t)i, mr.buttons, mr.dx, mr.dy,
+                                    (int)mr.wheel);
         } else if (hids[i].protocol == HID_PROTO_KEYBOARD) {
             if (got >= 8) {
                 uint8_t keys[6];
@@ -609,9 +610,11 @@ void usb_host_task(void)
                 app_on_keyboard_report((uint8_t)i, buf[0], keys);
             }
         } else if (hids[i].protocol == HID_PROTO_MOUSE) {
-            if (got >= 3)
+            if (got >= 3) {
+                int wheel = (got >= 4) ? (int)(int8_t)buf[3] : 0;
                 app_on_mouse_report((uint8_t)i, buf[0], (int8_t)buf[1],
-                                    (int8_t)buf[2]);
+                                    (int8_t)buf[2], wheel);
+            }
         }
     }
 

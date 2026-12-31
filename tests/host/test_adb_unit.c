@@ -111,6 +111,13 @@ int main(void)
     assert(reply[1] == 0x7D);   /* right down, x=-3 */
     assert(reply[2] == 0xFF);   /* middle/fourth up, yhi=7, xhi=7 */
 
+    /* Extended mouse info: handler 4 must return 8 bytes from reg 1. */
+    assert(run_cmd(0x3D, 0, 0) == 8);
+    assert(reply[0] == 'O' && reply[1] == 'W' && reply[2] == 'B' &&
+           reply[3] == 'T');
+    assert(reply[4] == 0xC8 && reply[5] == 0x00);
+    assert(reply[6] == 1 && reply[7] == 4);
+
     /* Handler default persists over ADB reset; handler 1 restores 2 bytes. */
     adb_device_set_mouse_default_handler(4);
     adb_device_reset();
@@ -122,6 +129,60 @@ int main(void)
     adb_mouse_add(0, 0, 0x02);
     assert(run_cmd(0x3C, 0, 0) == 2);
     assert(reply[0] == 0x80 && reply[1] == 0x00); /* standard: right ignored */
+
+    /* Wheel deltas are dropped for standard/extended handlers. */
+    adb_device_reset();
+    adb_mouse_add_wheel(3);
+    assert(adb_device_srq_wanted(0x2C) == 0);
+    assert(run_cmd(0x3C, 0, 0) == 2);
+    assert(reply[0] == 0x80 && reply[1] == 0x00);
+
+    /* Open-wombat wheel handler 0x77: 3 extended bytes + signed wheel. */
+    {
+        uint8_t d[2] = {0x63, 0x77};
+        assert(run_cmd(0x3B, d, 2) == -1);
+    }
+    assert(run_cmd(0x3F, 0, 0) == 2 && reply[1] == 0x77);
+    assert(run_cmd(0x3D, 0, 0) == 8);
+    assert(reply[0] == 'O' && reply[7] == 4);
+    adb_mouse_add_wheel(3);
+    assert(adb_device_srq_wanted(0x2C) == 1);
+    assert(run_cmd(0x3C, 0, 0) == 4);
+    assert(reply[0] == 0x80 && reply[1] == 0x80 && reply[2] == 0x88 &&
+           reply[3] == 0x03);
+    assert(adb_device_srq_wanted(0x2C) == 0);
+
+    /* Negative wheel delta is two's-complement signed. */
+    adb_mouse_add_wheel(-2);
+    assert(run_cmd(0x3C, 0, 0) == 4 && reply[3] == 0xFE);
+
+    /* Movement, left button and wheel travel in one 4-byte packet. */
+    adb_mouse_add(5, 3, 0x01);
+    adb_mouse_add_wheel(5);
+    assert(run_cmd(0x3C, 0, 0) == 4);
+    assert(reply[0] == 0x03 && reply[1] == 0x85 && reply[2] == 0x88 &&
+           reply[3] == 0x05);
+
+    /* Wheel accumulation clamps to the signed byte range. */
+    adb_mouse_add_wheel(200);
+    assert(run_cmd(0x3C, 0, 0) == 4 && reply[3] == 0x7F);
+
+    /* Reset restores handler 1 and drops any pending wheel. */
+    adb_device_reset();
+    assert(run_cmd(0x3F, 0, 0) == 2 && reply[1] == 0x01);
+    adb_mouse_add_wheel(4);
+    assert(adb_device_srq_wanted(0x2C) == 0);
+
+    /* Synthetic arrow taps: press+release pair, atomic, queue-capacity safe. */
+    adb_device_reset();
+    assert(adb_kbd_queue_tap(0x3E) == 1);
+    assert(run_cmd(0x2C, 0, 0) == 2);
+    assert(reply[0] == 0x3E && reply[1] == 0xBE);
+    for (int i = 0; i < 8; i++)
+        assert(adb_kbd_queue_tap(0x3D) == 1);
+    assert(adb_kbd_queue_tap(0x3D) == 0);   /* no room for a complete pair */
+    assert(run_cmd(0x2C, 0, 0) == 2);
+    assert(reply[0] == 0x3D && reply[1] == 0xBD);
 
     puts("ADB unit tests passed");
     return 0;

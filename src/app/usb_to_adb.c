@@ -12,6 +12,13 @@
  *     Control modifier + ADB left-button click (classic Mac contextual click).
  *   APP_RIGHT_CLICK_REAL: USB right button is reported as ADB extended-mouse
  *     button 2 (requires the mouse to present handler ID 4).
+ *
+ * Scroll wheel modes:
+ *   APP_SCROLL_ARROWS (default): wheel ticks synthesize Up/Down arrow taps.
+ *   APP_SCROLL_WHEEL: wheel deltas are queued for the open-wombat handler
+ *     0x77 (extended mouse bytes + signed wheel byte), for hosts whose
+ *     driver selects that handler. Without such a driver, wheel input in
+ *     this mode produces no scrolling.
  */
 
 #include <stdint.h>
@@ -34,6 +41,8 @@ static uint8_t key_refs[128];       /* ADB keycode hold counts across devices */
 static volatile uint8_t activity;
 static int mouse_scale = 1;
 static uint8_t right_click_mode = APP_RIGHT_CLICK_CTRL_LEFT;
+static uint8_t scroll_mode = APP_SCROLL_ARROWS;
+static int32_t scroll_pending;      /* signed arrow ticks still to queue */
 static uint8_t synth_ctrl;          /* synthetic Control held for right click */
 static uint8_t synth_click;         /* synthetic ADB left button held */
 static uint8_t waiting_ctrl_release;
@@ -108,7 +117,8 @@ static int chord_active(uint8_t mods)
 }
 
 /* Ctrl+Alt+Shift + R toggles right-click mode; + M cycles mouse scale
- * 1x -> 2x -> 4x -> 8x -> 1x. Returns 1 if the key was consumed. */
+ * 1x -> 2x -> 4x -> 8x -> 1x; + W toggles scroll mode. Returns 1 if the
+ * key was consumed. */
 static int handle_hotkey(uint8_t mods, uint8_t usage)
 {
     if (!chord_active(mods))
@@ -125,6 +135,13 @@ static int handle_hotkey(uint8_t mods, uint8_t usage)
         if (scale > 8)
             scale = 1;
         app_set_mouse_scale(scale);
+        settings_changed = 1;
+        return 1;
+    }
+    if (usage == 0x1Au) {          /* 'w' */
+        uint8_t mode = (scroll_mode == APP_SCROLL_ARROWS) ?
+                       APP_SCROLL_WHEEL : APP_SCROLL_ARROWS;
+        app_set_scroll_mode(mode);
         settings_changed = 1;
         return 1;
     }
@@ -174,6 +191,19 @@ static void push_mouse(int dx, int dy)
     adb_mouse_add(dx, dy, adb_mouse_buttons());
 }
 
+static void drain_scroll_arrows(void)
+{
+    while (scroll_pending != 0) {
+        uint8_t code = (scroll_pending > 0) ? ADB_KEY_UP : ADB_KEY_DOWN;
+        if (!adb_kbd_queue_tap(code))
+            break;
+        if (scroll_pending > 0)
+            scroll_pending--;
+        else
+            scroll_pending++;
+    }
+}
+
 /*
  * Order a synthetic Ctrl+click so the Mac sees Control before the click:
  *   1. USB right down -> queue ADB Ctrl key press and set keyboard reg2.
@@ -186,6 +216,8 @@ static void push_mouse(int dx, int dy)
  */
 void app_usb_poll(void)
 {
+    drain_scroll_arrows();
+
     uint8_t raw = combined_mouse_buttons();
     int right = (right_click_mode == APP_RIGHT_CLICK_CTRL_LEFT) &&
                 ((raw & 0x02u) != 0);
@@ -263,6 +295,8 @@ void app_usb_to_adb_init(void)
     settings_changed = 0;
     mouse_scale = 1;
     right_click_mode = APP_RIGHT_CLICK_CTRL_LEFT;
+    scroll_mode = APP_SCROLL_ARROWS;
+    scroll_pending = 0;
     synth_ctrl = 0;
     synth_click = 0;
     waiting_ctrl_release = 0;
@@ -315,6 +349,19 @@ void app_set_right_click_mode(uint8_t mode)
 uint8_t app_right_click_mode(void)
 {
     return right_click_mode;
+}
+
+void app_set_scroll_mode(uint8_t mode)
+{
+    if (mode != APP_SCROLL_WHEEL)
+        mode = APP_SCROLL_ARROWS;
+    scroll_mode = mode;
+    scroll_pending = 0;
+}
+
+uint8_t app_get_scroll_mode(void)
+{
+    return scroll_mode;
 }
 
 void app_hid_attached(uint8_t id, uint8_t protocol)
@@ -401,7 +448,8 @@ void app_on_keyboard_report(uint8_t id, uint8_t mods, const uint8_t *keys)
     activity = 1;
 }
 
-void app_on_mouse_report(uint8_t id, uint8_t buttons, int dx, int dy)
+void app_on_mouse_report(uint8_t id, uint8_t buttons, int dx, int dy,
+                         int wheel)
 {
     if (id >= APP_MAX_HID)
         return;
@@ -422,6 +470,19 @@ void app_on_mouse_report(uint8_t id, uint8_t buttons, int dx, int dy)
         sdy = 2047;
     if (sdy < -2048)
         sdy = -2048;
+
+    if (wheel != 0) {
+        if (scroll_mode == APP_SCROLL_ARROWS) {
+            int32_t next = scroll_pending + wheel;
+            if (next > 1000)
+                next = 1000;
+            if (next < -1000)
+                next = -1000;
+            scroll_pending = next;
+        } else {
+            adb_mouse_add_wheel(wheel);
+        }
+    }
 
     push_mouse((int)sdx, (int)sdy);
     app_usb_poll();

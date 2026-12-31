@@ -54,6 +54,7 @@ static uint8_t kbd_mods_active;
 static uint8_t kbd_leds = 0x07;
 
 static int16_t mouse_dx, mouse_dy;
+static int mouse_wheel;
 static uint8_t mouse_buttons;
 static uint8_t mouse_dirty;   /* pending data/button change for SRQ */
 static int mouse_talk_seq;
@@ -67,7 +68,10 @@ static void kbd_queue_clear(void)
 void adb_device_set_mouse_default_handler(uint8_t handler)
 {
     mouse_default_handler = handler ? handler : MOUSE_DEFAULT_HANDLER;
-    mouse_handler = mouse_default_handler;
+    /* Preserve a host-selected custom wheel handler while the bus is live;
+     * it returns to the default handler on the next ADB reset. */
+    if (mouse_handler != ADB_MOUSE_HANDLER_WHEEL)
+        mouse_handler = mouse_default_handler;
 }
 
 void adb_device_reset(void)
@@ -83,6 +87,7 @@ void adb_device_reset(void)
     kbd_leds = 0x07;
     mouse_dx = 0;
     mouse_dy = 0;
+    mouse_wheel = 0;
     mouse_buttons = 0;
     mouse_dirty = 0;
 }
@@ -100,6 +105,15 @@ void adb_kbd_push_event(uint8_t event)
     int tail = (kbd_ev_head + kbd_ev_count) % KBD_EVENT_QUEUE;
     kbd_events[tail] = event;
     kbd_ev_count++;
+}
+
+int adb_kbd_queue_tap(uint8_t keycode)
+{
+    if (KBD_EVENT_QUEUE - kbd_ev_count < 2)
+        return 0;
+    adb_kbd_push_event(keycode);
+    adb_kbd_push_event((uint8_t)(0x80u | keycode));
+    return 1;
 }
 
 void adb_kbd_set_modifiers(uint8_t active_mask)
@@ -132,6 +146,20 @@ void adb_mouse_add(int dx, int dy, uint8_t buttons)
     if (dx != 0 || dy != 0 || buttons != mouse_buttons)
         mouse_dirty = 1;
     mouse_buttons = buttons;
+}
+
+void adb_mouse_add_wheel(int dz)
+{
+    if (dz == 0 || mouse_handler != ADB_MOUSE_HANDLER_WHEEL)
+        return;
+    int nw = mouse_wheel + dz;
+    if (nw > 127)
+        nw = 127;
+    if (nw < -127)
+        nw = -127;
+    mouse_wheel = nw;
+    if (mouse_wheel != 0)
+        mouse_dirty = 1;
 }
 
 uint8_t adb_kbd_addr(void)
@@ -197,11 +225,14 @@ static int mouse_talk(int reg, uint8_t *reply)
         mouse_dy = (int16_t)(mouse_dy - dy);
         uint8_t left = (mouse_buttons & 0x01u) ? 0x00u : 0x80u;
         reply[0] = (uint8_t)(left | ((uint8_t)dy & 0x7Fu));
-        if (mouse_handler == 4) {
+        int extended = (mouse_handler == 4) ||
+                       (mouse_handler == ADB_MOUSE_HANDLER_WHEEL);
+        if (extended) {
             /* Apple Extended Mouse protocol: 3-byte register 0.
              * byte0 = left button + Y low 7 bits
              * byte1 = right button + X low 7 bits
-             * byte2 = middle button | Y high 3 | fourth button | X high 3 */
+             * byte2 = middle button | Y high 3 | fourth button | X high 3
+             * Handler 0x77 appends byte3 = signed wheel delta. */
             uint8_t right = (mouse_buttons & 0x02u) ? 0x00u : 0x80u;
             uint8_t middle = (mouse_buttons & 0x04u) ? 0x00u : 0x80u;
             uint8_t fourth = (mouse_buttons & 0x08u) ? 0x00u : 0x08u;
@@ -209,6 +240,19 @@ static int mouse_talk(int reg, uint8_t *reply)
             uint8_t yhi = (dy < 0) ? 0x07u : 0x00u;
             reply[1] = (uint8_t)(right | ((uint8_t)dx & 0x7Fu));
             reply[2] = (uint8_t)(middle | (yhi << 4) | fourth | xhi);
+            if (mouse_handler == ADB_MOUSE_HANDLER_WHEEL) {
+                int dz = mouse_wheel;
+                if (dz > 127)
+                    dz = 127;
+                if (dz < -127)
+                    dz = -127;
+                mouse_wheel -= dz;
+                reply[3] = (uint8_t)(int8_t)dz;
+                mouse_dirty = (mouse_dx != 0 || mouse_dy != 0 ||
+                               mouse_wheel != 0) ? 1 : 0;
+                mouse_talk_seq++;
+                return 4;
+            }
             mouse_dirty = (mouse_dx != 0 || mouse_dy != 0) ? 1 : 0;
             mouse_talk_seq++;
             return 3;
@@ -218,6 +262,22 @@ static int mouse_talk(int reg, uint8_t *reply)
         mouse_talk_seq++;
         return 2;
     }
+    case REG1:
+        if (mouse_handler == 4 || mouse_handler == ADB_MOUSE_HANDLER_WHEEL) {
+            /* Extended mouse info: 4-char ID, resolution (LE), class,
+             * button count. Hosts check for an 8-byte reply before treating
+             * handler 4 as a real extended mouse. */
+            reply[0] = 'O';
+            reply[1] = 'W';
+            reply[2] = 'B';
+            reply[3] = 'T';
+            reply[4] = 0xC8;   /* 200 units/inch */
+            reply[5] = 0x00;
+            reply[6] = 1;      /* mouse */
+            reply[7] = 4;      /* left, right, middle, fourth */
+            return 8;
+        }
+        return 0;
     case REG3:
         reply[0] = (uint8_t)((mouse_flags & 0x70u) | (mouse_addr & 0x0Fu));
         reply[1] = mouse_handler;
@@ -256,6 +316,7 @@ static void adb_handle_command(uint8_t cmd)
         if (addr == mouse_addr) {
             mouse_dx = 0;
             mouse_dy = 0;
+            mouse_wheel = 0;
         }
         return;
     }
@@ -285,9 +346,12 @@ static void adb_handle_command(uint8_t cmd)
             uint8_t data[2] = {0, 0};
             if (adb_hal_recv_data(data, 2) != 2)
                 return;
-            if (reg == REG3)
+            if (reg == REG3) {
                 set_address_handler(&mouse_addr, &mouse_flags, &mouse_handler,
                                     data);
+                if (mouse_handler != ADB_MOUSE_HANDLER_WHEEL)
+                    mouse_wheel = 0;
+            }
         }
         if (n > 0)
             adb_hal_send_data(reply, n);

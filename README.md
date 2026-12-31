@@ -50,26 +50,43 @@ left click (classic Mac contextual click); `APP_RIGHT_CLICK_REAL` instead uses
 ADB Extended Mouse handler ID 4 with a real button 2. `src/app/settings.h`
 sets the default (Ctrl+left click) until M4 preferences exist.
 
-**M4 implemented and emulator-tested (pending hardware flash):**
+**M4 implemented and emulator-tested** (the first M4 build with saved
+preferences and R/M hotkeys was flashed by the user and worked; this wheel
+follow-up build is pending hardware flash):
 - Saved preferences in the stock preferences page (`0x1D03F800`, 1 KB page
-  erase + word program) with magic `OWB4`, version, size and CRC32; invalid
+  erase + word program) with magic `OWB4`, version 2, size and CRC32; invalid
   or erased data falls back to defaults. `settings_save()` verifies readback.
+  Version 1 blobs from the first M4 build still load (scroll mode defaults to
+  arrows).
+- Mouse wheel support with two scroll modes:
+  - **Arrow keys** (default): USB wheel ticks become synthetic ADB Up/Down
+    arrow taps (atomic press+release pairs, queue-safe refill). Works on a
+    classic Mac with no driver.
+  - **True wheel** (open-wombat handler 0x77): wheel deltas are carried in a
+    clean-room 4-byte Register-0 extension (3 extended-mouse bytes + signed
+    wheel byte). A Mac-side driver selects handler 0x77 via `Listen reg3`
+    (`0x63, 0x77`) and reads 4-byte reports; `Talk reg1` returns an 8-byte
+    `OWBT` info block. Without such a driver this mode sends no arrow keys
+    (no scrolling), by design. Handler 4 (extended mouse) now also returns
+    the 8-byte `Talk reg1` info required by Apple's ADB Manager.
 - Hotkeys (hold **Ctrl+Alt+Shift** and press):
   - **R** — toggle right-click mode: Ctrl+left click (default) ↔ real ADB
     extended-mouse button 2 (handler ID 4).
   - **M** — cycle mouse scale: 1x → 2x → 4x → 8x → 1x.
+  - **W** — toggle scroll mode: arrow-key simulation (default) ↔ true wheel
+    (handler 0x77 extension).
   The command key is intercepted (not sent to the Mac); the chord modifiers
   are still visible as held modifiers. Changes are saved to flash
   immediately and survive power cycles.
-- Defaults: Ctrl+left right click, mouse scale 1x.
+- Defaults: Ctrl+left right click, mouse scale 1x, arrow-key scroll.
 - Note: saving settings erases the first page of the stock preferences
   region. Rolling back to stock firmware may reset stock preferences.
 
 The hardware-verified M2 binary remains available with
 `git checkout m2-hotplug-verified` (or `m2-hardware-verified` for the earlier
-non-hotplug build). `m3`/`m4` builds have not been hardware-verified yet;
-the last hardware-verified build is `3b83b7e` (M3 right-click ordering) for
-the non-settings features, and `3dcbab1` for hotplug.
+non-hotplug build). M3 right-click ordering is hardware-verified at
+`3b83b7e`; the first M4 build (`f8e40c0`, saved preferences + R/M hotkeys)
+was reported working on hardware, with the wheel follow-up pending flash.
 
 ## Build
 
