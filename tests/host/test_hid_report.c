@@ -1,0 +1,103 @@
+/* Host-compiled unit tests for the HID report descriptor parser/decoder. */
+
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "usb/hid_report.h"
+
+/* Standard 3-button/3-axis relative mouse with 5 padding bits. */
+static const uint8_t desc_mouse[] = {
+    0x05, 0x01,        /* Usage Page (Generic Desktop) */
+    0x09, 0x02,        /* Usage (Mouse) */
+    0xA1, 0x01,        /* Collection (Application) */
+    0x09, 0x01,        /*   Usage (Pointer) */
+    0xA1, 0x00,        /*   Collection (Physical) */
+    0x05, 0x09,        /*     Usage Page (Button) */
+    0x19, 0x01,        /*     Usage Minimum (1) */
+    0x29, 0x03,        /*     Usage Maximum (3) */
+    0x15, 0x00,        /*     Logical Minimum (0) */
+    0x25, 0x01,        /*     Logical Maximum (1) */
+    0x95, 0x03,        /*     Report Count (3) */
+    0x75, 0x01,        /*     Report Size (1) */
+    0x81, 0x02,        /*     Input (Data,Var,Abs) */
+    0x95, 0x01,        /*     Report Count (1) */
+    0x75, 0x05,        /*     Report Size (5) */
+    0x81, 0x03,        /*     Input (Const,Var,Abs) */
+    0x05, 0x01,        /*     Usage Page (Generic Desktop) */
+    0x09, 0x30,        /*     Usage (X) */
+    0x09, 0x31,        /*     Usage (Y) */
+    0x15, 0x81,        /*     Logical Minimum (-127) */
+    0x25, 0x7F,        /*     Logical Maximum (127) */
+    0x75, 0x08,        /*     Report Size (8) */
+    0x95, 0x02,        /*     Report Count (2) */
+    0x81, 0x06,        /*     Input (Data,Var,Rel) */
+    0xC0, 0xC0
+};
+
+/* Same but with Report ID 7 and a wheel field. */
+static const uint8_t desc_mouse_rid[] = {
+    0x05, 0x01, 0x09, 0x02, 0xA1, 0x01,
+    0x85, 0x07,
+    0x09, 0x01, 0xA1, 0x00,
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x05,
+    0x15, 0x00, 0x25, 0x01,
+    0x95, 0x05, 0x75, 0x01, 0x81, 0x02,
+    0x95, 0x01, 0x75, 0x03, 0x81, 0x03,
+    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x38,
+    0x15, 0x81, 0x25, 0x7F,
+    0x75, 0x08, 0x95, 0x03, 0x81, 0x06,
+    0xC0, 0xC0
+};
+
+/* Keyboard-ish descriptor with no mouse X/Y: parser must reject it. */
+static const uint8_t desc_not_mouse[] = {
+    0x05, 0x01, 0x09, 0x06, 0xA1, 0x01,
+    0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7,
+    0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
+    0xC0
+};
+
+int main(void)
+{
+    hid_mouse_map_t map;
+    hid_mouse_report_t rep;
+
+    assert(hid_parse_mouse_descriptor(desc_mouse, sizeof(desc_mouse), &map));
+    assert(map.valid && map.report_id == 0);
+    assert(map.buttons_count == 3);
+    assert(map.button_bit[0] == 0 && map.button_bit[1] == 1 &&
+           map.button_bit[2] == 2);
+    assert(map.x_bit == 8 && map.x_size == 8 && map.x_signed);
+    assert(map.y_bit == 16 && map.y_size == 8 && map.y_signed);
+    assert(!map.has_wheel);
+
+    uint8_t r1[3] = {0x05, 0x10, 0xF6};   /* left+middle, dx=16, dy=-10 */
+    assert(hid_decode_mouse_report(&map, r1, sizeof(r1), &rep));
+    assert(rep.buttons == 0x05 && rep.dx == 16 && rep.dy == -10);
+
+    uint8_t r2[3] = {0x00, 0x80, 0x7F};   /* dx=-128, dy=127 */
+    assert(hid_decode_mouse_report(&map, r2, sizeof(r2), &rep));
+    assert(rep.buttons == 0 && rep.dx == -128 && rep.dy == 127);
+
+    assert(hid_parse_mouse_descriptor(desc_mouse_rid,
+                                      sizeof(desc_mouse_rid), &map));
+    assert(map.valid && map.report_id == 7);
+    assert(map.buttons_count == 5);
+    assert(map.x_bit == 16 && map.y_bit == 24 && map.wheel_bit == 32);
+
+    uint8_t r3[5] = {0x07, 0x12, 0xFE, 0x05, 0xFF}; /* right+bit4, dx=-2,dy=5, wheel=-1 */
+    assert(hid_decode_mouse_report(&map, r3, sizeof(r3), &rep));
+    assert(rep.buttons == 0x12 && rep.dx == -2 && rep.dy == 5 &&
+           rep.wheel == -1);
+
+    uint8_t r4[5] = {0x08, 0x12, 0xFE, 0x05, 0xFF}; /* wrong report ID */
+    assert(!hid_decode_mouse_report(&map, r4, sizeof(r4), &rep));
+
+    assert(!hid_parse_mouse_descriptor(desc_not_mouse,
+                                       sizeof(desc_not_mouse), &map));
+
+    puts("HID report parser tests passed");
+    return 0;
+}

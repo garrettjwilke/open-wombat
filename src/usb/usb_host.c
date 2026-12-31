@@ -17,9 +17,10 @@
 #include "pic32/usb_otg.h"
 #include "pic32/time.h"
 #include "usb/usb_host.h"
+#include "usb/hid_report.h"
 #include "app/usb_to_adb.h"
 
-#define MAX_HID_IFACES 6
+#define MAX_HID_IFACES 8
 #define MAX_HUBS 2
 #define MAX_ADDR 8                  /* USB addresses 0..7 used here */
 #define CFG_BUF_SIZE 512
@@ -32,15 +33,19 @@
 #define HUB_FEATURE_C_PORT_CONNECTION 16
 #define HUB_FEATURE_C_PORT_RESET 20
 
+#define HID_MODE_BOOT 0
+#define HID_MODE_REPORT_MOUSE 1
+
 typedef struct {
     uint8_t present;
     uint8_t addr;
     uint8_t protocol;
     uint8_t iface;
     uint8_t ep_in;
-    uint8_t pad;
+    uint8_t mode;
     uint16_t mps;
     uint8_t toggle;
+    hid_mouse_map_t map;
 } hid_iface_t;
 
 typedef struct {
@@ -61,6 +66,13 @@ typedef struct {
     uint8_t ep_in;
     uint16_t mps;
 } hub_cand_t;
+
+typedef struct {
+    uint8_t iface;
+    uint8_t ep_in;
+    uint16_t mps;
+    uint16_t report_len;
+} hid_rep_cand_t;
 
 static hid_iface_t hids[MAX_HID_IFACES];
 static hub_t hubs[MAX_HUBS];
@@ -107,12 +119,10 @@ static uint8_t alloc_addr(void)
 
 static void remove_addr(uint8_t addr)
 {
-    int removed_hid = 0;
-
     for (int i = 0; i < MAX_HID_IFACES; i++) {
         if (hids[i].present && hids[i].addr == addr) {
+            app_hid_detached((uint8_t)i);
             hids[i].present = 0;
-            removed_hid = 1;
         }
     }
     for (int i = 0; i < MAX_HUBS; i++) {
@@ -124,13 +134,12 @@ static void remove_addr(uint8_t addr)
         dev_mps[addr] = 0;
         addr_ls[addr] = 0;
     }
-    if (removed_hid)
-        app_usb_disconnected();
 }
 
 /* ---- HID interface bookkeeping ---- */
 static int hid_add(uint8_t addr, uint8_t iface, uint8_t protocol,
-                   uint8_t ep_in, uint16_t mps)
+                   uint8_t ep_in, uint16_t mps, uint8_t mode,
+                   const hid_mouse_map_t *map)
 {
     for (int i = 0; i < MAX_HID_IFACES; i++) {
         if (hids[i].present && hids[i].addr == addr &&
@@ -146,6 +155,12 @@ static int hid_add(uint8_t addr, uint8_t iface, uint8_t protocol,
             hids[i].ep_in = ep_in;
             hids[i].mps = mps;
             hids[i].toggle = 0;
+            hids[i].mode = mode;
+            if (map)
+                hids[i].map = *map;
+            else
+                hids[i].map.valid = 0;
+            app_hid_attached((uint8_t)i, protocol);
             return 0;
         }
     }
@@ -167,12 +182,15 @@ static hub_t *hub_alloc(void)
 
 /* Parse configuration descriptors; add HID interfaces for `addr` and fill
  * the hub candidate if `cand` is non-NULL. */
-static int parse_config(uint8_t addr, uint16_t total, hub_cand_t *cand)
+static int parse_config(uint8_t addr, uint16_t total, hub_cand_t *cand,
+                        hid_rep_cand_t *rc, int *nrc)
 {
     uint8_t cur_iface = 0xFF;
+    int cur_is_hid = 0;
     int cur_is_hid_boot = 0;
     int cur_is_hub = 0;
     uint8_t cur_proto = 0;
+    uint16_t cur_report_len = 0;
     uint16_t p = 0;
 
     while (p + 2 <= total) {
@@ -187,14 +205,19 @@ static int parse_config(uint8_t addr, uint16_t total, hub_cand_t *cand)
             uint8_t sub = cfg_buf[p + 6];
             uint8_t proto = cfg_buf[p + 7];
             cur_proto = proto;
+            cur_is_hid = (cls == 3);
             cur_is_hid_boot = (cls == 3 && sub == 1 &&
                                (proto == HID_PROTO_KEYBOARD ||
                                 proto == HID_PROTO_MOUSE));
             cur_is_hub = (cls == 9);
+            cur_report_len = 0;
             if (cur_is_hub && cand) {
                 cand->found = 1;
                 cand->iface = cur_iface;
             }
+        } else if (btype == 0x21 && blen >= 9 && cur_is_hid) {
+            cur_report_len = (uint16_t)(cfg_buf[p + 7] |
+                                        (cfg_buf[p + 8] << 8));
         } else if (btype == 5 && blen >= 7) {    /* endpoint */
             uint8_t ep_addr = cfg_buf[p + 2];
             uint8_t attrs = cfg_buf[p + 3];
@@ -204,8 +227,17 @@ static int parse_config(uint8_t addr, uint16_t total, hub_cand_t *cand)
                 mps &= 0x07FF;
                 uint8_t ep = (uint8_t)(ep_addr & 0x0Fu);
                 if (cur_is_hid_boot && mps > 0 && mps <= 64) {
-                    if (hid_add(addr, cur_iface, cur_proto, ep, mps) != 0)
+                    if (hid_add(addr, cur_iface, cur_proto, ep, mps,
+                                HID_MODE_BOOT, 0) != 0)
                         return -1;
+                } else if (cur_is_hid && !cur_is_hid_boot && rc && nrc &&
+                           *nrc < MAX_HID_IFACES && mps > 0 && mps <= 64 &&
+                           cur_report_len > 0) {
+                    rc[*nrc].iface = cur_iface;
+                    rc[*nrc].ep_in = ep;
+                    rc[*nrc].mps = mps;
+                    rc[*nrc].report_len = cur_report_len;
+                    (*nrc)++;
                 } else if (cur_is_hub && cand) {
                     cand->ep_in = ep;
                     cand->mps = mps;
@@ -399,6 +431,8 @@ static int enumerate_device(uint8_t new_addr, int allow_hub, int low_speed)
     uint16_t total;
     uint8_t mps = 8;
     hub_cand_t cand;
+    hid_rep_cand_t rc[MAX_HID_IFACES];
+    int nrc = 0;
 
     cand.found = 0;
     cand.iface = 0;
@@ -436,7 +470,7 @@ static int enumerate_device(uint8_t new_addr, int allow_hub, int low_speed)
         goto fail;
     if (cfg_buf[1] != 2)
         goto fail;
-    if (parse_config(new_addr, total, allow_hub ? &cand : 0) != 0)
+    if (parse_config(new_addr, total, allow_hub ? &cand : 0, rc, &nrc) != 0)
         goto fail;
 
     uint8_t cfgval = cfg_buf[5] ? cfg_buf[5] : 1;
@@ -450,6 +484,26 @@ static int enumerate_device(uint8_t new_addr, int allow_hub, int low_speed)
         if (ctrl_out(new_addr, mps, low_speed, 0x21, 0x0B, 0, hids[i].iface, 0, 0) != 0)
             goto fail;
         (void)ctrl_out(new_addr, mps, low_speed, 0x21, 0x0A, 0, hids[i].iface, 0, 0);
+    }
+
+    /* Non-boot HID interfaces: fetch the report descriptor and try to use
+     * them as report-protocol mice. */
+    for (int i = 0; i < nrc; i++) {
+        hid_mouse_map_t map;
+        if (rc[i].report_len == 0 || rc[i].report_len > CFG_BUF_SIZE)
+            continue;
+        if (ctrl_in(new_addr, mps, low_speed, 0x81, 6, 0x2200, rc[i].iface,
+                    cfg_buf, rc[i].report_len) != 0)
+            continue;
+        if (!hid_parse_mouse_descriptor(cfg_buf, rc[i].report_len, &map))
+            continue;
+        if (hid_add(new_addr, rc[i].iface, HID_PROTO_MOUSE, rc[i].ep_in,
+                    rc[i].mps, HID_MODE_REPORT_MOUSE, &map) != 0)
+            goto fail;
+        (void)ctrl_out(new_addr, mps, low_speed, 0x21, 0x0B, 1, rc[i].iface,
+                       0, 0);   /* SET_PROTOCOL(report) */
+        (void)ctrl_out(new_addr, mps, low_speed, 0x21, 0x0A, 0, rc[i].iface,
+                       0, 0);   /* SET_IDLE(0) */
     }
 
     if (cand.found && allow_hub) {
@@ -482,11 +536,11 @@ void usb_host_init(void)
 
 static void host_clear_all(void)
 {
-    int removed_hid = 0;
     for (int i = 0; i < MAX_HID_IFACES; i++) {
-        if (hids[i].present)
-            removed_hid = 1;
-        hids[i].present = 0;
+        if (hids[i].present) {
+            app_hid_detached((uint8_t)i);
+            hids[i].present = 0;
+        }
     }
     for (int i = 0; i < MAX_HUBS; i++)
         hubs[i].active = 0;
@@ -498,8 +552,6 @@ static void host_clear_all(void)
     addr_used[1] = 1;
     host_ready = 0;
     host_state = 1;             /* retry reset/enumeration until it returns */
-    if (removed_hid)
-        app_usb_disconnected();
 }
 
 void usb_host_task(void)
@@ -532,7 +584,7 @@ void usb_host_task(void)
     for (int i = 0; i < MAX_HID_IFACES; i++) {
         if (!hids[i].present)
             continue;
-        uint8_t buf[32];
+        uint8_t buf[64];
         uint16_t max = hids[i].mps;
         uint16_t got = 0;
         if (max > sizeof(buf))
@@ -545,16 +597,21 @@ void usb_host_task(void)
         if (got == 0)
             continue;
 
-        if (hids[i].protocol == HID_PROTO_KEYBOARD) {
+        if (hids[i].mode == HID_MODE_REPORT_MOUSE) {
+            hid_mouse_report_t mr;
+            if (hid_decode_mouse_report(&hids[i].map, buf, got, &mr))
+                app_on_mouse_report((uint8_t)i, mr.buttons, mr.dx, mr.dy);
+        } else if (hids[i].protocol == HID_PROTO_KEYBOARD) {
             if (got >= 8) {
                 uint8_t keys[6];
                 for (int k = 0; k < 6; k++)
                     keys[k] = buf[2 + k];
-                app_on_keyboard_report(buf[0], keys);
+                app_on_keyboard_report((uint8_t)i, buf[0], keys);
             }
         } else if (hids[i].protocol == HID_PROTO_MOUSE) {
             if (got >= 3)
-                app_on_mouse_report(buf[0], (int8_t)buf[1], (int8_t)buf[2]);
+                app_on_mouse_report((uint8_t)i, buf[0], (int8_t)buf[1],
+                                    (int8_t)buf[2]);
         }
     }
 

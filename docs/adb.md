@@ -72,5 +72,16 @@ The Wombat acts as an ADB device when converting USB peripherals to ADB.
   press/release events (Ctrl 0x36, Cmd 0x37, Shift 0x38, Caps 0x39, Option
   0x3A, right Shift/Option/Ctrl 0x7B/0x7C/0x7D).
 - Keyboard events are queued (up to 16) and drained two per Talk reg0.
-- Boot mouse X/Y deltas and the left button accumulate in the ADB mouse
-  state; right/middle buttons and the wheel are ignored in M1.
+- Multiple USB keyboards are combined with per-ADB-keycode reference counts:
+  a key press/release event is emitted only on 0↔1 transitions of the total
+  held count across devices; modifier state (reg2) is the OR of all keyboards.
+  When a HID interface disappears, its held keys/modifiers are released and
+  change-only events are queued so the Mac never sees stuck keys.
+- Multiple mice combine movement (deltas add) and the ADB left button is an OR
+  across mice. A mouse disconnect releases the button if no other mouse holds
+  it. Boot and report-protocol mice both feed the same path. Wheel and extra
+  buttons are decoded/stored by the report parser but the standard ADB mouse
+  protocol only carries one button; mapping extra buttons/wheel needs M4
+  preferences / extended mouse protocol work.
+- `app_set_mouse_scale()` multiplies mouse deltas (default 1x, range 1..16);
+  a future settings/menu item can change it at runtime.

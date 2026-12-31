@@ -68,11 +68,16 @@ unit-test: | $(BUILD)
 		tests/host/test_adb_unit.c src/adb/adb_device.c \
 		-o $(BUILD)/test_adb_unit
 	$(BUILD)/test_adb_unit
+	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -Isrc \
+		tests/host/test_hid_report.c src/usb/hid_report.c \
+		-o $(BUILD)/test_hid_report
+	$(BUILD)/test_hid_report
 
 # Emulator tests need the 'unicorn' Python module (present in ../.venv).
 emu-test: $(HEX)
 	$(EMU_PYTHON) tests/emu/test_m1.py
 	$(EMU_PYTHON) tests/emu/test_m2.py
+	$(EMU_PYTHON) tests/emu/test_m3.py
 
 test: check unit-test emu-test
 

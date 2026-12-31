@@ -255,7 +255,16 @@ Acceptance:
 - Caps Lock state and LED stay consistent.
 - No regressions in the emulator test suite.
 
-### M3 — Mouse
+### M3 — Mouse  **(implemented + emulator-tested; hardware flash pending)**
+
+Result so far: HID report descriptor parser/decoder (`src/usb/hid_report.c`)
+with host unit tests; non-boot HID interfaces probed for report-protocol mice;
+combo keyboard+mouse devices; multiple keyboards and multiple mice with
+per-device hold counts and combined ADB state; release-on-detach; mouse scaling
+hook (default 1x); M2 hotplug recovery verified on hardware (`3dcbab1`, tag
+`m2-hotplug-verified`). M3 emulator tests cover all of the above. Remaining:
+hardware flash + stability testing, and optionally M4 mappings for ADB
+extended mouse buttons/wheel.
 
 Deliverables:
 - Boot mouse + HID report parser; wheel button/middle click if present.

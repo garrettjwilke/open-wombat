@@ -10,8 +10,7 @@
  *   A steady, never blinks: stuck in usb_host_init()
  *   A slow blink         : init done, waiting for USB attach
  *   A fast blink, B on   : attach seen, reset/enumeration retrying
- *   A steady, B slow blink: USB host ready but no HID mouse interface found
- *   A steady, B off idle : HID mouse found; B pulses on keyboard/mouse activity
+ *   A steady, B pulses   : USB HID ready (B pulses on keyboard/mouse activity)
  */
 
 #include <stdint.h>
@@ -61,9 +60,9 @@ int main(void)
     usb_host_init();
 
     int led_a_on = 1, led_b_on = 0;
-    int blink_a = 1, blink_b = 0;
+    int blink_a = 1;
     uint32_t now = time_us();
-    uint32_t blink_a_at = now, blink_b_at = now;
+    uint32_t blink_a_at = now;
     uint32_t led_b_until = 0;
 
     for (;;) {
@@ -76,25 +75,14 @@ int main(void)
 
         if (stage == 2) {
             want_a = 1;
-            if (usb_host_mouse_count() == 0) {
-                /* Diagnostic: B slow-blinks (0.5 s on/off) whenever no HID
-                 * mouse interface is present (also covers no HID at all). */
-                if ((int32_t)(now - blink_b_at) >= 0) {
-                    blink_b = !blink_b;
-                    blink_b_at = now + 500000u;
-                }
-                want_b = blink_b;
-                led_b_until = 0;
+            if (app_take_activity())
+                led_b_until = now + 80000u;
+            if (led_b_on && (int32_t)(now - led_b_until) >= 0) {
+                want_b = 0;
+            } else if (!led_b_on && (int32_t)(led_b_until - now) > 0) {
+                want_b = 1;
             } else {
-                if (app_take_activity())
-                    led_b_until = now + 80000u;
-                if (led_b_on && (int32_t)(now - led_b_until) >= 0) {
-                    want_b = 0;
-                } else if (!led_b_on && (int32_t)(led_b_until - now) > 0) {
-                    want_b = 1;
-                } else {
-                    want_b = led_b_on;
-                }
+                want_b = led_b_on;
             }
         } else {
             uint32_t half = (stage == 1) ? 50000u : 250000u;

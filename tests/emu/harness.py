@@ -127,6 +127,7 @@ class USBDevice:
         self.device_desc = device_desc
         self.config_desc = config_desc
         self.mps0 = mps0
+        self.report_descs = {}
         self.reset()
 
     def reset(self):
@@ -151,6 +152,9 @@ class USBDevice:
     def setup(self, rt, rq, val, idx, ln):
         self.ctl_rx = b""
         self.ctl_out_done = False
+        if rt == 0x81 and rq == 6 and (val >> 8) == 0x22:
+            rep = self.report_descs.get(idx)
+            return rep if rep is not None else None
         if rt == 0x80 and rq == 6:
             t, n = val >> 8, val & 0xFF
             if t == 1:
@@ -319,7 +323,64 @@ def make_launch_device(variant="midi"):
     d = json.load(open(path))
     dev = bytes.fromhex(d["device"])
     cfg = bytes.fromhex(d["config"])
-    return USBDevice("Launch", dev, cfg, mps0=dev[7])
+    u = USBDevice("Launch", dev, cfg, mps0=dev[7])
+    for i in range(3):
+        k = "report%d" % i
+        if k in d:
+            u.report_descs[i] = bytes.fromhex(d[k])
+    return u
+
+
+# Report-protocol mouse descriptor: report ID 7, 5 buttons, X/Y/Wheel.
+REPORT_MOUSE_DESC = bytes([
+    0x05, 0x01, 0x09, 0x02, 0xA1, 0x01,
+    0x85, 0x07,
+    0x09, 0x01, 0xA1, 0x00,
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x05,
+    0x15, 0x00, 0x25, 0x01,
+    0x95, 0x05, 0x75, 0x01, 0x81, 0x02,
+    0x95, 0x01, 0x75, 0x03, 0x81, 0x03,
+    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x38,
+    0x15, 0x81, 0x25, 0x7F,
+    0x75, 0x08, 0x95, 0x03, 0x81, 0x06,
+    0xC0, 0xC0,
+])
+
+
+def make_report_mouse_device():
+    """Non-boot (report protocol) mouse: subclass 0, protocol 0."""
+    dev = bytes.fromhex(
+        "1201" "0002" "00" "00" "00" "08"
+        "3412" "0360" "0001" "01" "02" "00" "01")
+    rl = len(REPORT_MOUSE_DESC)
+    cfg = bytearray()
+    cfg += bytes([9, 2, 0, 0, 1, 1, 0, 0xA0, 0x32])
+    cfg += bytes([9, 4, 0, 0, 1, 3, 0, 0, 0])
+    cfg += bytes([9, 0x21, 0x11, 0x01, 0, 1, 0x22, rl & 0xFF, rl >> 8])
+    cfg += bytes([7, 5, 0x81, 3, 8, 0, 0x0A])
+    cfg[2] = len(cfg) & 0xFF
+    cfg[3] = len(cfg) >> 8
+    u = USBDevice("report-mouse", dev, bytes(cfg))
+    u.report_descs[0] = REPORT_MOUSE_DESC
+    return u
+
+
+def make_combo_boot_device():
+    """Composite boot keyboard (if0, ep1) + boot mouse (if1, ep2)."""
+    dev = bytes.fromhex(
+        "1201" "0002" "00" "00" "00" "08"
+        "3412" "0460" "0001" "01" "02" "00" "01")
+    cfg = bytearray()
+    cfg += bytes([9, 2, 0, 0, 2, 1, 0, 0xA0, 0x32])
+    cfg += bytes([9, 4, 0, 0, 1, 3, 1, 1, 0])
+    cfg += bytes([9, 0x21, 0x11, 0x01, 0, 1, 0x22, 0x3F, 0])
+    cfg += bytes([7, 5, 0x81, 3, 8, 0, 0x0A])
+    cfg += bytes([9, 4, 1, 0, 1, 3, 1, 2, 0])
+    cfg += bytes([9, 0x21, 0x11, 0x01, 0, 1, 0x22, 0x3F, 0])
+    cfg += bytes([7, 5, 0x82, 3, 4, 0, 0x0A])
+    cfg[2] = len(cfg) & 0xFF
+    cfg[3] = len(cfg) >> 8
+    return USBDevice("combo", dev, bytes(cfg))
 
 
 class VirtualMac:

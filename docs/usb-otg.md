@@ -97,6 +97,25 @@ Host-mode facts relied on:
   held keys/modifiers and releases the mouse button so the Mac does not keep
   stuck input.
 
+## Report-protocol HID (M3)
+
+- Boot HID interfaces (class 3, subclass 1, protocol 1 keyboard / 2 mouse) are
+  switched to boot protocol and decoded with fixed boot layouts.
+- Other HID interfaces (class 3, subclass 0 or protocol 0) become report-mode
+  candidates. The HID descriptor's `wDescriptorLength` (type 0x21) is used to
+  fetch the report descriptor (GET_DESCRIPTOR 0x2200) after SET_CONFIGURATION.
+  `hid_parse_mouse_descriptor()` scans it for Generic Desktop X/Y/Wheel
+  (usages 0x30/0x31/0x38) and Button-page bits (usages 1..8), handling report
+  sizes/counts, signed/relative fields, report IDs, and bit offsets. Matching
+  interfaces are added as report-protocol mice and polled with the decoded
+  report (up to 64-byte reports). Non-boot keyboards are not parsed yet.
+- Up to 8 HID interfaces are tracked (keyboard or mouse slots). Each slot has
+  its own held-key state and data toggle; callbacks pass the slot index so the
+  app can combine multiple keyboards/mice.
+- HID report polling uses `set_target()` per interface (address + low-speed
+  flag); control requests fetch report descriptors with the same low-speed /
+  address rules.
+
 ## Emulator harness
 
 `tests/emu/harness.py` runs the real ELF on Unicorn with:

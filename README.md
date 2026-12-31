@@ -27,11 +27,25 @@ built-in hub, both the Launch keyboard and the mouse work on an ADB Mac. LED A
 is steady on, LED B pulses on activity, and the real RA1 ADB transport and hub
 code work. `c3858d0` is tagged `m2-hardware-verified`.
 
-Post-verification commits add USB hotplug recovery (root detach/reattach via
-`U1IR.DETACHIF`, hub port rescan for unplug/replug, and release events for
-keys/buttons held when a device disappears). They are emulator-tested but not
-yet flashed on hardware. Rebuild `c3858d0` with `git checkout c3858d0` if you
-want the exact hardware-verified M2 binary.
+**USB hotplug verified on hardware (build `3dcbab1`, tagged
+`m2-hotplug-verified`):** unplugging/replugging the Launch's USB cable from the
+Wombat recovers automatically (A fast-blinks while retrying, then returns to
+steady), and unplugging/replugging the mouse on the Launch's built-in hub also
+recovers. Removing a device emits ADB release events for held keys/buttons.
+
+**M3 implemented and emulator-tested (not yet flashed):**
+- HID report-protocol mouse support: non-boot HID interfaces are fetched and
+  parsed via `src/usb/hid_report.c` (X/Y/Wheel/buttons, report IDs, bitfields);
+  boot keyboard/mouse still use boot protocol.
+- Multiple keyboards and multiple mice together: per-HID-device held state
+  with combined ADB key/button state and hold counts, plus release on detach.
+- Composite keyboard+mouse devices.
+- Mouse scaling hook (`app_set_mouse_scale`, default 1x).
+- `make test` runs host HID-parser/ADB unit tests and M1/M2/M3 emulator suites.
+
+The hardware-verified M2 binary remains available with
+`git checkout m2-hotplug-verified` (or `m2-hardware-verified` for the earlier
+non-hotplug build).
 
 ## Build
 
