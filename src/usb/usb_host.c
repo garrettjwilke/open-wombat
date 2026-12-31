@@ -501,6 +501,21 @@ void usb_host_task(void)
 
     for (int i = 0; i < MAX_HUBS; i++)
         hub_task(&hubs[i]);
+
+    /* Periodic safety rescan: catches ports that became ready after the
+     * Launch's own hub bring-up, or hub change reports we missed. */
+    static uint32_t next_rescan;
+    uint32_t now = time_us();
+    if ((int32_t)(now - next_rescan) >= 0) {
+        next_rescan = now + 500000u;    /* every 500 ms */
+        for (int i = 0; i < MAX_HUBS; i++) {
+            hub_t *h = &hubs[i];
+            if (!h->active)
+                continue;
+            for (uint8_t p = 1; p <= h->nports; p++)
+                hub_service_port(h, p);
+        }
+    }
 }
 
 int usb_host_ready(void)

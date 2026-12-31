@@ -28,19 +28,18 @@ typedef struct {
 
 #define TOKEN_RETRIES 10000
 
-static uint8_t usb_addr_shadow;
-
 static inline uint32_t phys(const void *p)
 {
     return (uint32_t)p & 0x1FFFFFFFu;
 }
 
-/* LSPDEN may apply to one token only, so restore it before every token. */
+/* Low-speed targets need LSPD too (stock writes 0x5D/0xDD). Do not rewrite
+ * U1ADDR here: re-writing the address register before every token broke
+ * keyboard traffic on hardware, so callers set U1ADDR before each transfer. */
 static inline void apply_target(void)
 {
-    U1ADDR = usb_addr_shadow;
     U1EP0 = EP_RETRYDIS | EP_CONDIS | EP_RXEN | EP_TXEN | EP_HSHK |
-            ((usb_addr_shadow & ADDR_LSPDEN) ? EP_LSPD : 0);
+            ((U1ADDR & ADDR_LSPDEN) ? EP_LSPD : 0);
 }
 
 static int wait_trn(void)
@@ -194,7 +193,6 @@ void usb_otg_port_reset(void)
 void usb_otg_set_address(uint8_t addr)
 {
     /* Bit 7 is LSPDEN (low-speed next token); bits 6:0 are the address. */
-    usb_addr_shadow = addr;
     U1ADDR = (uint32_t)addr;
 }
 
