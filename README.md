@@ -11,10 +11,12 @@ roadmap and design notes.
 
 ## Status
 
-M0: toolchain and boot skeleton. The firmware initializes the board pins like
-the stock startup code and alternates the A and B LEDs (D2 and D3) once per
-delay tick; D1 (ON) is unaffected. The build is 864 bytes and links for the
-stock bootloader's application window (`0x1D007000`-`0x1D03F7FF`).
+M0: **verified on hardware.** The firmware initializes the board pins like
+the stock startup code and alternates the A and B LEDs (D2 and D3) at a
+consistent pace; D1 (ON) is unaffected. The build is 864 bytes and links for
+the stock bootloader's application window (`0x1D007000`-`0x1D03F7FF`).
+Rollback to stock firmware works. This is a boot/toolchain smoke test only:
+USB, ADB, keyboard, and mouse are not implemented yet (M1/M2).
 
 ## Build
 

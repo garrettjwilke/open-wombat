@@ -40,6 +40,10 @@ Virtual cached kseg0 addresses are physical + `0x80000000`
 | Stock 3.27 stack / gp | `0xA0003FF0` / `0xA0007FF0` |
 | Stock 3.27 last byte | `0x1D02A69C` |
 
+The open-wombat linker script currently uses the lower 32 KB of SRAM only
+(`0xA0000000`–`0xA0007FFF`), with stack top `0xA0007FF0`, matching the range
+the stock app uses. The upper 32 KB of SRAM has not been validated yet.
+
 CP0 setup replicated from stock startup: clear Count (CP0 9), Compare
 (CP0 11) = -1, set Status.BEV (bit 22), EBase = 0x9D007000 (CP0 15 sel 1),
 IntCtl.VS = 1 (CP0 12 sel 1, value 0x20), Cause.IV = 1 (CP0 13 bit 23),
@@ -78,10 +82,28 @@ power indicator.
 - SW1: push button (top right).
 - ICSP header on the left edge; headers J2/J3/J6.
 
-## Open questions for M0/M1
+## M0 hardware findings
 
-- Confirm bootloader jumps to `0x9D007A00` and accepts this HEX format.
-- Confirm LED A/B polarity and timing on hardware.
-- Identify RB9, RA4, RB4, RB15 roles; find ADB data pin and USB VBUS/ID pins.
+- The bootloader accepts the open-wombat HEX and enters the app at
+  `0x9D007A00` (the `0x9D007000` trampoline is kept as a safety net).
+- The A/B LEDs alternate with a compile-time constant delay, confirming the
+  inherited clock runs fast enough for the loop. Observed on the unit:
+  A/B alternate at a consistent pace; stock behavior is A steady when
+  connected, B lighting on keyboard/mouse activity.
+- Stock firmware idle/working behavior on the same unit: A stays on, B lights
+  while typing or moving the mouse.
+- An M0 build whose main loop kept its delay counter on the stack, with the
+  stack top at `0xA000FFF0`, did not blink (only one LED steady). The next
+  build, same startup but no stack use in `main`, worked. Keeping the stack in
+  the lower 32 KB avoids that open question for now.
+
+## Open questions for M1
+
+- LED A/B pin mapping and polarity relative to RA0/RB7 (M0 alternates both, so
+  the mapping is not yet proven; stock code evidence points to RA0=LED A,
+  RB7=LED B, active low).
+- Upper 32 KB of SRAM: validated or not by the bootloader's BMX setup?
+- Identify RB9, RA4, RB4, RB15 roles; confirm ADB data pin (stock bit-bang
+  code uses RA1) and USB VBUS/ID pins.
 - Crystal frequency (only needed if we stop inheriting the bootloader clock).
 - Role of U2.

@@ -16,7 +16,10 @@ ENTRY(_reset)
 MEMORY
 {
     app (rx)  : ORIGIN = 0x9D007000, LENGTH = 0x38800
-    ram (rwx) : ORIGIN = 0xA0000000, LENGTH = 0x10000
+    /* Use the lower 32 KB for now, matching the stock firmware's stack/gp
+     * range. The upper 32 KB of the 64 KB SRAM has not been validated on
+     * hardware yet. */
+    ram (rwx) : ORIGIN = 0xA0000000, LENGTH = 0x8000
 }
 
 SECTIONS
