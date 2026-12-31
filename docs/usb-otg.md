@@ -75,7 +75,10 @@ Host-mode facts relied on:
   addresses; reconnects/replugs reset and enumerate again.
 - HID interfaces are tracked with their device address; polling sets U1ADDR
   per interface. Up to 6 HID interfaces total (Launch + mouse fits easily).
-- Low-speed devices are not supported yet (treated as full-speed).
+- Low-speed devices behind a hub are detected from the port status low-speed
+  bit (0x0200); their control/interrupt tokens set U1ADDR.LSPDEN and
+  U1EP0.LSPD like the stock host code. Direct-connect low-speed root devices
+  are not explicitly detected yet.
 
 ## Emulator harness
 

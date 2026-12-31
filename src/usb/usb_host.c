@@ -65,23 +65,31 @@ typedef struct {
 static hid_iface_t hids[MAX_HID_IFACES];
 static hub_t hubs[MAX_HUBS];
 static uint8_t dev_mps[MAX_ADDR];
+static uint8_t addr_ls[MAX_ADDR];      /* address is a low-speed device */
 static uint8_t addr_used[MAX_ADDR];
 static uint8_t cfg_buf[CFG_BUF_SIZE];
 static volatile int host_ready;
 static int host_state;
 
 /* ---- control helpers (set the target address before every transfer) ---- */
-static int ctrl_in(uint8_t addr, uint8_t mps, uint8_t bm, uint8_t req,
-                   uint16_t val, uint16_t idx, void *data, uint16_t len)
+static inline void set_target(uint8_t addr, int low_speed)
 {
-    usb_otg_set_address(addr);
+    usb_otg_set_address((uint8_t)(addr | (low_speed ? ADDR_LSPDEN : 0)));
+}
+
+static int ctrl_in(uint8_t addr, uint8_t mps, int low_speed, uint8_t bm,
+                   uint8_t req, uint16_t val, uint16_t idx, void *data,
+                   uint16_t len)
+{
+    set_target(addr, low_speed);
     return usb_otg_control(mps, bm, req, val, idx, data, len);
 }
 
-static int ctrl_out(uint8_t addr, uint8_t mps, uint8_t bm, uint8_t req,
-                    uint16_t val, uint16_t idx, const void *data, uint16_t len)
+static int ctrl_out(uint8_t addr, uint8_t mps, int low_speed, uint8_t bm,
+                    uint8_t req, uint16_t val, uint16_t idx, const void *data,
+                    uint16_t len)
 {
-    usb_otg_set_address(addr);
+    set_target(addr, low_speed);
     return usb_otg_control(mps, bm, req, val, idx, (void *)data, len);
 }
 
@@ -110,6 +118,7 @@ static void remove_addr(uint8_t addr)
     if (addr < MAX_ADDR) {
         addr_used[addr] = 0;
         dev_mps[addr] = 0;
+        addr_ls[addr] = 0;
     }
 }
 
@@ -206,7 +215,7 @@ static int parse_config(uint8_t addr, uint16_t total, hub_cand_t *cand)
 static int hub_get_status(hub_t *h, uint8_t port, uint16_t *st, uint16_t *ch)
 {
     uint8_t b[4];
-    if (ctrl_in(h->addr, h->mps0, 0xA3, 0, 0, port, b, 4) != 0)
+    if (ctrl_in(h->addr, h->mps0, 0, 0xA3, 0, 0, port, b, 4) != 0)
         return -1;
     *st = (uint16_t)(b[0] | (b[1] << 8));
     *ch = (uint16_t)(b[2] | (b[3] << 8));
@@ -215,15 +224,15 @@ static int hub_get_status(hub_t *h, uint8_t port, uint16_t *st, uint16_t *ch)
 
 static void hub_set_feature(hub_t *h, uint8_t feature, uint8_t port)
 {
-    (void)ctrl_out(h->addr, h->mps0, 0x23, 3, feature, port, 0, 0);
+    (void)ctrl_out(h->addr, h->mps0, 0, 0x23, 3, feature, port, 0, 0);
 }
 
 static void hub_clear_feature(hub_t *h, uint8_t feature, uint8_t port)
 {
-    (void)ctrl_out(h->addr, h->mps0, 0x23, 1, feature, port, 0, 0);
+    (void)ctrl_out(h->addr, h->mps0, 0, 0x23, 1, feature, port, 0, 0);
 }
 
-static int enumerate_device(uint8_t new_addr, int allow_hub);
+static int enumerate_device(uint8_t new_addr, int allow_hub, int low_speed);
 
 static void hub_service_port(hub_t *h, uint8_t port)
 {
@@ -272,7 +281,8 @@ static void hub_service_port(hub_t *h, uint8_t port)
         uint8_t a = alloc_addr();
         if (a == 0)
             return;
-        if (enumerate_device(a, 0) != 0) {
+        int ls = (st & 0x0200) ? 1 : 0;     /* low-speed device attached */
+        if (enumerate_device(a, 0, ls) != 0) {
             addr_used[a] = 0;
             dev_mps[a] = 0;
             return;
@@ -302,7 +312,7 @@ static int hub_start(uint8_t addr, uint8_t mps0, const hub_cand_t *cand)
     uint8_t hd[32];
     for (int i = 0; i < 32; i++)
         hd[i] = 0;
-    if (ctrl_in(addr, mps0, 0xA0, 6, 0x2900, 0, hd, 32) != 0) {
+    if (ctrl_in(addr, mps0, 0, 0xA0, 6, 0x2900, 0, hd, 32) != 0) {
         h->active = 0;
         return -1;
     }
@@ -351,7 +361,7 @@ static void hub_task(hub_t *h)
 }
 
 /* ---- device enumeration ---- */
-static int enumerate_device(uint8_t new_addr, int allow_hub)
+static int enumerate_device(uint8_t new_addr, int allow_hub, int low_speed)
 {
     uint8_t desc[18];
     uint8_t cfg9[9];
@@ -364,7 +374,7 @@ static int enumerate_device(uint8_t new_addr, int allow_hub)
     cand.ep_in = 0;
     cand.mps = 0;
 
-    if (ctrl_in(0, mps, 0x80, 6, 0x0100, 0, desc, 8) != 0)
+    if (ctrl_in(0, mps, low_speed, 0x80, 6, 0x0100, 0, desc, 8) != 0)
         return -1;
     if (desc[0] < 8 || desc[1] != 1)
         return -1;
@@ -372,25 +382,26 @@ static int enumerate_device(uint8_t new_addr, int allow_hub)
     if (mps != 8 && mps != 16 && mps != 32 && mps != 64)
         return -1;
 
-    if (ctrl_out(0, mps, 0x00, 5, new_addr, 0, 0, 0) != 0)
+    if (ctrl_out(0, mps, low_speed, 0x00, 5, new_addr, 0, 0, 0) != 0)
         return -1;
     usb_otg_set_address(new_addr);
     delay_us(2000);
     addr_used[new_addr] = 1;
     dev_mps[new_addr] = mps;
+    addr_ls[new_addr] = low_speed ? 1 : 0;
 
-    if (ctrl_in(new_addr, mps, 0x80, 6, 0x0100, 0, desc, sizeof(desc)) != 0)
+    if (ctrl_in(new_addr, mps, low_speed, 0x80, 6, 0x0100, 0, desc, sizeof(desc)) != 0)
         goto fail;
     if (desc[1] != 1)
         goto fail;
-    if (ctrl_in(new_addr, mps, 0x80, 6, 0x0200, 0, cfg9, sizeof(cfg9)) != 0)
+    if (ctrl_in(new_addr, mps, low_speed, 0x80, 6, 0x0200, 0, cfg9, sizeof(cfg9)) != 0)
         goto fail;
     if (cfg9[1] != 2 || cfg9[0] < 9)
         goto fail;
     total = (uint16_t)(cfg9[2] | (cfg9[3] << 8));
     if (total < 9 || total > CFG_BUF_SIZE)
         goto fail;
-    if (ctrl_in(new_addr, mps, 0x80, 6, 0x0200, 0, cfg_buf, total) != 0)
+    if (ctrl_in(new_addr, mps, low_speed, 0x80, 6, 0x0200, 0, cfg_buf, total) != 0)
         goto fail;
     if (cfg_buf[1] != 2)
         goto fail;
@@ -398,16 +409,16 @@ static int enumerate_device(uint8_t new_addr, int allow_hub)
         goto fail;
 
     uint8_t cfgval = cfg_buf[5] ? cfg_buf[5] : 1;
-    if (ctrl_out(new_addr, mps, 0x00, 9, cfgval, 0, 0, 0) != 0)
+    if (ctrl_out(new_addr, mps, low_speed, 0x00, 9, cfgval, 0, 0, 0) != 0)
         goto fail;
     delay_us(2000);
 
     for (int i = 0; i < MAX_HID_IFACES; i++) {
         if (!hids[i].present || hids[i].addr != new_addr)
             continue;
-        if (ctrl_out(new_addr, mps, 0x21, 0x0B, 0, hids[i].iface, 0, 0) != 0)
+        if (ctrl_out(new_addr, mps, low_speed, 0x21, 0x0B, 0, hids[i].iface, 0, 0) != 0)
             goto fail;
-        (void)ctrl_out(new_addr, mps, 0x21, 0x0A, 0, hids[i].iface, 0, 0);
+        (void)ctrl_out(new_addr, mps, low_speed, 0x21, 0x0A, 0, hids[i].iface, 0, 0);
     }
 
     if (cand.found && allow_hub) {
@@ -432,6 +443,7 @@ void usb_host_init(void)
     for (int i = 0; i < MAX_ADDR; i++) {
         addr_used[i] = 0;
         dev_mps[i] = 0;
+        addr_ls[i] = 0;
     }
     addr_used[1] = 1;
     usb_otg_init();
@@ -448,7 +460,7 @@ void usb_host_task(void)
         }
         usb_otg_port_reset();
         addr_used[1] = 1;
-        if (enumerate_device(1, 1) != 0) {
+        if (enumerate_device(1, 1, 0) != 0) {
             addr_used[1] = 1;
             delay_us(50000);
             return;
@@ -466,7 +478,7 @@ void usb_host_task(void)
         uint16_t got = 0;
         if (max > sizeof(buf))
             max = sizeof(buf);
-        usb_otg_set_address(hids[i].addr);
+        set_target(hids[i].addr, addr_ls[hids[i].addr]);
         int r = usb_otg_in(hids[i].ep_in, buf, max, &got, hids[i].toggle);
         if (r != USB_OK)
             continue;

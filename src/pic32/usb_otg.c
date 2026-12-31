@@ -64,6 +64,9 @@ static int token_tx(uint8_t pid, uint8_t ep, const void *buf, uint16_t len,
     pp_reset();
     U1IR = INT_TRN;
     bd->status = st | BD_UOWN;
+    /* Low-speed targets need LSPD too (stock writes 0x5D/0xDD). */
+    U1EP0 = EP_RETRYDIS | EP_CONDIS | EP_RXEN | EP_TXEN | EP_HSHK |
+            ((U1ADDR & ADDR_LSPDEN) ? EP_LSPD : 0);
     U1TOK = (uint32_t)(pid | (ep & TOK_EP_MASK));
 
     if (!wait_trn())
@@ -94,6 +97,8 @@ static int token_rx(uint8_t ep, void *buf, uint16_t maxlen, uint16_t *got,
     pp_reset();
     U1IR = INT_TRN;
     bd->status = st | BD_UOWN;
+    U1EP0 = EP_RETRYDIS | EP_CONDIS | EP_RXEN | EP_TXEN | EP_HSHK |
+            ((U1ADDR & ADDR_LSPDEN) ? EP_LSPD : 0);
     U1TOK = (uint32_t)(TOK_PID_IN | (ep & TOK_EP_MASK));
 
     if (!wait_trn())
@@ -181,7 +186,8 @@ void usb_otg_port_reset(void)
 
 void usb_otg_set_address(uint8_t addr)
 {
-    U1ADDR = (uint32_t)(addr & ADDR_DEV_MASK);
+    /* Bit 7 is LSPDEN (low-speed next token); bits 6:0 are the address. */
+    U1ADDR = (uint32_t)addr;
 }
 
 /* One control IN packet on EP0 with retries on NAK. */
