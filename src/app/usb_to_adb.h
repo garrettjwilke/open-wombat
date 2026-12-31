@@ -16,6 +16,7 @@ void app_usb_to_adb_init(void);
 void app_hid_attached(uint8_t id, uint8_t protocol);
 void app_hid_detached(uint8_t id);
 
+void app_usb_poll(void);
 void app_on_keyboard_report(uint8_t id, uint8_t mods, const uint8_t *keys);
 void app_on_mouse_report(uint8_t id, uint8_t buttons, int dx, int dy);
 

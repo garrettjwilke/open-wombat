@@ -56,6 +56,7 @@ static uint8_t kbd_leds = 0x07;
 static int16_t mouse_dx, mouse_dy;
 static uint8_t mouse_buttons;
 static uint8_t mouse_dirty;   /* pending data/button change for SRQ */
+static int mouse_talk_seq;
 
 static void kbd_queue_clear(void)
 {
@@ -209,10 +210,12 @@ static int mouse_talk(int reg, uint8_t *reply)
             reply[1] = (uint8_t)(right | ((uint8_t)dx & 0x7Fu));
             reply[2] = (uint8_t)(middle | (yhi << 4) | fourth | xhi);
             mouse_dirty = (mouse_dx != 0 || mouse_dy != 0) ? 1 : 0;
+            mouse_talk_seq++;
             return 3;
         }
         reply[1] = (uint8_t)((uint8_t)dx & 0x7Fu);
         mouse_dirty = (mouse_dx != 0 || mouse_dy != 0) ? 1 : 0;
+        mouse_talk_seq++;
         return 2;
     }
     case REG3:
@@ -290,6 +293,16 @@ static void adb_handle_command(uint8_t cmd)
             adb_hal_send_data(reply, n);
         return;
     }
+}
+
+int adb_kbd_events_pending(void)
+{
+    return kbd_ev_count;
+}
+
+int adb_mouse_talk_seq(void)
+{
+    return mouse_talk_seq;
 }
 
 int adb_device_srq_wanted(uint8_t cmd)

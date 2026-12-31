@@ -173,27 +173,32 @@ def test_right_click_ctrl_left():
     ok = boot_dev(emu, lambda: dev.configured == 1 and dev.proto == 0)
     require(ok, "right-click: boot mouse enumerated")
 
-    # USB right button -> synthetic Ctrl press + left mouse click.
+    # USB right button: Ctrl event must be delivered before the mouse click.
     dev.queue_report(1, h.mouse_report(0x02, 0, 0))
     emu.run_chunks(1, instructions=100000)
     r = exchange(emu, (0x3C,))
-    require(r == [(0x3C, b"\x00\x00")],
-            "right-click: ADB mouse left button pressed for USB right")
+    require(r == [(0x3C, b"\x80\x00")],
+            "right-click: mouse stays released until Ctrl is delivered")
     r = exchange(emu, (0x2C,))
     require(r == [(0x2C, b"\x36\xff")],
             "right-click: synthetic ADB Ctrl press event queued")
     r = exchange(emu, (0x2E,))
     require(len(r) == 1 and (r[0][1][0] & 0x08) == 0,
             "right-click: keyboard reg2 reports Control held")
+    emu.run_chunks(1, instructions=100000)
+    r = exchange(emu, (0x3C,))
+    require(r == [(0x3C, b"\x00\x00")],
+            "right-click: ADB mouse left button pressed after Ctrl delivered")
 
+    # Release: mouse up first, Ctrl stays held until mouse release is served.
     dev.queue_report(1, h.mouse_report(0x00, 0, 0))
     emu.run_chunks(1, instructions=100000)
     r = exchange(emu, (0x3C,))
     require(r == [(0x3C, b"\x80\x00")],
-            "right-click: ADB mouse left button released")
+            "right-click: ADB mouse left button released first")
     r = exchange(emu, (0x2C,))
     require(r == [(0x2C, b"\xb6\xff")],
-            "right-click: synthetic ADB Ctrl release event queued")
+            "right-click: synthetic ADB Ctrl release event follows mouse-up")
     r = exchange(emu, (0x2E,))
     require(len(r) == 1 and (r[0][1][0] & 0x08) != 0,
             "right-click: keyboard reg2 Control released")
@@ -209,7 +214,6 @@ def test_right_click_ctrl_left():
     emu.run_chunks(1, instructions=100000)
     r = exchange(emu, (0x3C,))
     require(r == [(0x3C, b"\x80\x00")], "left click: mouse button up")
-
 
 def main():
     test_report_protocol_mouse()

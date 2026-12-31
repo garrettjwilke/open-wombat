@@ -34,6 +34,9 @@ static volatile uint8_t activity;
 static int mouse_scale = 1;
 static uint8_t right_click_mode = APP_RIGHT_CLICK_CTRL_LEFT;
 static uint8_t synth_ctrl;          /* synthetic Control held for right click */
+static uint8_t synth_click;         /* synthetic ADB left button held */
+static uint8_t waiting_ctrl_release;
+static int ctrl_release_seq;
 
 static uint8_t combined_mods(void)
 {
@@ -99,38 +102,93 @@ static void update_modifiers(uint8_t old_comb, uint8_t new_comb)
     refresh_adb_modifiers();
 }
 
-/* Push the combined mouse state to the ADB engine, applying the current
- * right-click mode and the synthetic Control press/release ordering. */
-static void commit_mouse(int dx, int dy)
+/* Current ADB mouse buttons from the combined USB button state, including
+ * the synthetic left click produced in Ctrl+left mode. */
+static uint8_t adb_mouse_buttons(void)
 {
     uint8_t raw = combined_mouse_buttons();
-    uint8_t adb_buttons;
-    int want_ctrl;
-
     if (right_click_mode == APP_RIGHT_CLICK_CTRL_LEFT) {
-        want_ctrl = (raw & 0x02u) ? 1 : 0;
-        adb_buttons = (uint8_t)(raw & 0x0Du);   /* left, middle, fourth */
-        if (raw & 0x02u)
-            adb_buttons |= 0x01u;               /* right -> left click */
-    } else {
-        want_ctrl = 0;
-        adb_buttons = raw;                      /* left, right, middle, fourth */
+        uint8_t b = (uint8_t)(raw & 0x0Du);   /* left, middle, fourth */
+        if (synth_click)
+            b |= 0x01u;
+        return b;
+    }
+    return raw;
+}
+
+static void push_mouse(int dx, int dy)
+{
+    adb_mouse_add(dx, dy, adb_mouse_buttons());
+}
+
+/*
+ * Order a synthetic Ctrl+click so the Mac sees Control before the click:
+ *   1. USB right down -> queue ADB Ctrl key press and set keyboard reg2.
+ *   2. Wait until the keyboard event queue has been drained by the host
+ *      (Talk reg0 served), then press the ADB left mouse button.
+ *   3. USB right up -> release the mouse button immediately, wait until the
+ *      host has polled the mouse release (Talk reg0 sequence advances),
+ *      then release Ctrl.
+ * Call from the main loop so steps 2/3 advance without new USB reports.
+ */
+void app_usb_poll(void)
+{
+    uint8_t raw = combined_mouse_buttons();
+    int right = (right_click_mode == APP_RIGHT_CLICK_CTRL_LEFT) &&
+                ((raw & 0x02u) != 0);
+
+    if (right_click_mode != APP_RIGHT_CLICK_CTRL_LEFT) {
+        if (synth_ctrl || synth_click || waiting_ctrl_release) {
+            synth_click = 0;
+            waiting_ctrl_release = 0;
+            if (synth_ctrl) {
+                synth_ctrl = 0;
+                adb_key_release(ADB_KEY_LEFT_CTRL);
+                refresh_adb_modifiers();
+            }
+            push_mouse(0, 0);
+        }
+        return;
     }
 
-    if (want_ctrl && !synth_ctrl) {
-        /* Press Ctrl before the synthetic left click. */
-        synth_ctrl = 1;
-        adb_key_press(ADB_KEY_LEFT_CTRL);
-        refresh_adb_modifiers();
-        adb_mouse_add(dx, dy, adb_buttons);
-    } else if (!want_ctrl && synth_ctrl) {
-        /* Release the mouse button before releasing Ctrl. */
-        adb_mouse_add(dx, dy, adb_buttons);
-        synth_ctrl = 0;
-        adb_key_release(ADB_KEY_LEFT_CTRL);
-        refresh_adb_modifiers();
+    if (right) {
+        if (waiting_ctrl_release) {
+            /* Pressed again before the previous release was served; keep
+             * Ctrl held and allow a new click. */
+            waiting_ctrl_release = 0;
+        }
+        if (!synth_ctrl) {
+            synth_ctrl = 1;
+            adb_key_press(ADB_KEY_LEFT_CTRL);
+            refresh_adb_modifiers();
+        }
+        if (!synth_click && adb_kbd_events_pending() == 0) {
+            synth_click = 1;
+            push_mouse(0, 0);
+        }
     } else {
-        adb_mouse_add(dx, dy, adb_buttons);
+        if (synth_click) {
+            synth_click = 0;
+            push_mouse(0, 0);           /* mouse button up first */
+            if (synth_ctrl) {
+                waiting_ctrl_release = 1;
+                ctrl_release_seq = adb_mouse_talk_seq();
+            }
+        }
+        if (synth_ctrl) {
+            if (!waiting_ctrl_release) {
+                /* Right was released before the Ctrl event was delivered
+                 * and no click was pressed; release Ctrl now. */
+                synth_ctrl = 0;
+                adb_key_release(ADB_KEY_LEFT_CTRL);
+                refresh_adb_modifiers();
+            } else if (adb_mouse_talk_seq() != ctrl_release_seq) {
+                waiting_ctrl_release = 0;
+                synth_ctrl = 0;
+                adb_key_release(ADB_KEY_LEFT_CTRL);
+                refresh_adb_modifiers();
+            }
+        }
     }
 }
 
@@ -150,6 +208,9 @@ void app_usb_to_adb_init(void)
     mouse_scale = 1;
     right_click_mode = APP_RIGHT_CLICK_CTRL_LEFT;
     synth_ctrl = 0;
+    synth_click = 0;
+    waiting_ctrl_release = 0;
+    ctrl_release_seq = 0;
     adb_kbd_set_modifiers(0);
     adb_mouse_add(0, 0, 0);
 }
@@ -171,12 +232,15 @@ void app_set_right_click_mode(uint8_t mode)
     adb_device_set_mouse_default_handler(
         mode == APP_RIGHT_CLICK_REAL ? 4 : 1);
 
+    synth_click = 0;
+    waiting_ctrl_release = 0;
     if (synth_ctrl) {
         synth_ctrl = 0;
         adb_key_release(ADB_KEY_LEFT_CTRL);
         refresh_adb_modifiers();
     }
-    commit_mouse(0, 0);
+    push_mouse(0, 0);
+    app_usb_poll();
 }
 
 uint8_t app_right_click_mode(void)
@@ -219,7 +283,8 @@ void app_hid_detached(uint8_t id)
     } else {
         devs[id].buttons = 0;
         devs[id].active = 0;
-        commit_mouse(0, 0);
+        push_mouse(0, 0);
+        app_usb_poll();
     }
 }
 
@@ -283,7 +348,8 @@ void app_on_mouse_report(uint8_t id, uint8_t buttons, int dx, int dy)
     if (sdy < -2048)
         sdy = -2048;
 
-    commit_mouse((int)sdx, (int)sdy);
+    push_mouse((int)sdx, (int)sdy);
+    app_usb_poll();
     activity = 1;
 }
 

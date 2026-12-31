@@ -71,6 +71,7 @@ int main(void)
     for (;;) {
         usb_host_task();
         adb_device_poll();
+        app_usb_poll();
         now = time_us();
 
         int stage = usb_host_stage();

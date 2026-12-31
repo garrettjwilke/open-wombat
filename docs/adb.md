@@ -87,6 +87,12 @@ The Wombat acts as an ADB device when converting USB peripherals to ADB.
     by an ADB left-button click; release sends mouse-up before Ctrl-up. This
     is the classic Mac contextual-click gesture. Ctrl is reference-counted
     with any physical Ctrl so held modifiers stay consistent.
+    Ordering is enforced by `app_usb_poll()`: the left button is pressed only
+    after the queued Ctrl keyboard event has been drained by the host (Talk
+    reg0 served), and Ctrl is released only after the host has polled the
+    mouse button-up (mouse Talk reg0 sequence advances). Without this
+    handshake the Mac sometimes received the click before Ctrl and treated it
+    as a plain left click.
   - `APP_RIGHT_CLICK_REAL`: USB right button is reported as ADB button 2 via
     the Apple Extended Mouse Protocol. The ADB mouse then presents default
     handler ID 4 and Talk reg0 returns 3 bytes:

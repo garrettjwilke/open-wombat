@@ -62,22 +62,32 @@ int main(void)
     app_hid_attached(0, APP_PROTO_MOUSE);
     assert(app_right_click_mode() == APP_RIGHT_CLICK_CTRL_LEFT);
 
-    /* Default mode: right button -> Control press + left mouse click. */
-    app_on_mouse_report(0, 0x02, 0, 0);       /* USB right button down */
-    assert(run_cmd(0x3C, 0, 0) == 2);         /* mouse reg0: left pressed */
-    assert(reply[0] == 0x00 && reply[1] == 0x00);
+    /* Default mode, step 1: USB right down queues Ctrl press but must not
+     * click until the host has drained the keyboard event. */
+    app_on_mouse_report(0, 0x02, 0, 0);
+    assert(run_cmd(0x3C, 0, 0) == 2);         /* mouse still released */
+    assert(reply[0] == 0x80 && reply[1] == 0x00);
     assert(run_cmd(0x2C, 0, 0) == 2);         /* Ctrl press event 0x36 */
     assert(reply[0] == 0x36);
     assert(run_cmd(0x2E, 0, 0) == 2);         /* keyboard reg2: Ctrl active */
     assert((reply[0] & 0x08) == 0);
 
-    app_on_mouse_report(0, 0x00, 0, 0);       /* right button up */
+    /* Step 2: Ctrl event delivered -> app poll presses the left button. */
+    app_usb_poll();
     assert(run_cmd(0x3C, 0, 0) == 2);
-    assert(reply[0] == 0x80 && reply[1] == 0x00); /* left released */
-    assert(run_cmd(0x2C, 0, 0) == 2);         /* Ctrl release event 0xB6 */
-    assert(reply[0] == 0xB6);
+    assert(reply[0] == 0x00 && reply[1] == 0x00);   /* left pressed */
+
+    /* Step 3: right up releases the mouse button first; Ctrl stays until the
+     * mouse release has been served to the host. */
+    app_on_mouse_report(0, 0x00, 0, 0);
+    assert(run_cmd(0x3C, 0, 0) == 2);
+    assert(reply[0] == 0x80 && reply[1] == 0x00);   /* mouse released */
+    assert(run_cmd(0x2C, 0, 0) == -1);              /* Ctrl still held */
+    app_usb_poll();                                 /* mouse release seen */
+    assert(run_cmd(0x2C, 0, 0) == 2);
+    assert(reply[0] == 0xB6);                       /* Ctrl release event */
     assert(run_cmd(0x2E, 0, 0) == 2);
-    assert((reply[0] & 0x08) != 0);           /* Ctrl inactive again */
+    assert((reply[0] & 0x08) != 0);                 /* Ctrl inactive again */
 
     /* A normal left click must not synthesize Ctrl. */
     app_on_mouse_report(0, 0x01, 0, 0);
@@ -101,13 +111,14 @@ int main(void)
     assert(run_cmd(0x3C, 0, 0) == 3);
     assert(reply[0] == 0x80 && reply[1] == 0x80 && reply[2] == 0x88);
 
-    /* Switch back: handler 1 and standard 2-byte right-click-as-ctrl. */
+    /* Switch back: handler 1 and ordered Ctrl+left click again. */
     app_set_right_click_mode(APP_RIGHT_CLICK_CTRL_LEFT);
     assert(run_cmd(0x3F, 0, 0) == 2);
     assert(reply[1] == 0x01);
     app_on_mouse_report(0, 0x02, 0, 0);
-    assert(run_cmd(0x3C, 0, 0) == 2);
-    assert(reply[0] == 0x00);
+    assert(run_cmd(0x2C, 0, 0) == 2 && reply[0] == 0x36);
+    app_usb_poll();
+    assert(run_cmd(0x3C, 0, 0) == 2 && reply[0] == 0x00);
 
     puts("USB->ADB mapping tests passed");
     return 0;

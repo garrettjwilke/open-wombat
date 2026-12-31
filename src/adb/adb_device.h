@@ -22,6 +22,10 @@ void adb_device_set_mouse_default_handler(uint8_t handler);
 /* Handle at most one host command from the HAL. Call from the main loop. */
 void adb_device_poll(void);
 
+/* Progress counters used to order synthetic Ctrl+click on the bus. */
+int adb_kbd_events_pending(void);
+int adb_mouse_talk_seq(void);
+
 /* True if a device has register-0 data that this command will not service,
  * so the HAL should assert SRQ during the command stop bit. */
 int adb_device_srq_wanted(uint8_t cmd);
