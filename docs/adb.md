@@ -144,9 +144,40 @@ The Wombat acts as an ADB device when converting USB peripherals to ADB.
   - **R** toggles right-click mode (Ctrl+left ↔ real button 2).
   - **M** cycles mouse scale 1x → 2x → 4x → 8x → 1x.
   - **W** toggles scroll mode (arrow-key simulation ↔ handler 0x77 true wheel).
-  The command key press/release is consumed (no ADB key event for R/M/W); the
-  modifier keys themselves still produce normal modifier events. Changes are
-  saved immediately.
+  - **P** opens the typed preferences menu.
+  The command key press/release is consumed (no ADB key event for R/M/W/P);
+  the modifier keys themselves still produce normal modifier events. R/M/W
+  changes are saved immediately; P changes are saved only by the menu.
+- **Typed preferences menu** (`src/app/prefs_menu.c`, Ctrl+Alt+Shift+P):
+  - The menu waits until the chord modifiers have been released and the ADB
+    keyboard event queue is empty, so the opening hotkey cannot turn the
+    typed text into a modified shortcut.
+  - While active, all non-modifier USB keyboard keys are consumed by the
+    menu (no normal ADB key events); modifier release events still pass so the
+    Mac never sees stuck modifiers. Wheel scrolling is ignored while active.
+  - The menu text is built in RAM and sent through `adb_kbd_queue_tap()` one
+    character at a time as queue space allows. Only unshifted characters are
+    used (lowercase letters, digits, space, newline, and common punctuation),
+    so no synthetic Shift/register-2 state is needed and every character is
+    an atomic press+release pair. Text types at one character per host
+    `Talk reg0` poll.
+  - Menu contents:
+    ```
+    open-wombat 0.6.0 preferences
+    1 right button is ctrl left click | real right button
+    2 mouse speed is 1x | 2x | 4x | 8x
+    3 scroll wheel is arrow keys | true wheel
+    0 restore defaults
+    123 change, return save, esc cancel
+    ```
+  - Keys accepted only once the whole menu has been typed and the queue is
+    empty, and only with no USB modifiers held: **1** toggles right-click
+    mode, **2** cycles mouse scale, **3** toggles scroll mode, **0** previews
+    defaults. Every change is applied live (so the behavior can be tried
+    immediately) and the full menu is reprinted. **Return** or keypad Enter
+    saves current values to flash via `app_request_settings_save()` and exits;
+    **Escape** reapplies the snapshot taken when the menu opened and exits.
+    Keypad 1/2/3/0 also work.
 - **Saved settings:** `src/app/settings.c` reads/writes a 16-byte blob at
   physical `0x1D03F800` (first 1 KB page of the stock preferences area):
   magic `0x4F574234`, version 2, size 16, `right_click_mode` (byte 8),

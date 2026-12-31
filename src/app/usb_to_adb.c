@@ -24,6 +24,7 @@
 #include <stdint.h>
 
 #include "app/keymap.h"
+#include "app/prefs_menu.h"
 #include "app/usb_to_adb.h"
 #include "adb/adb_device.h"
 
@@ -117,8 +118,8 @@ static int chord_active(uint8_t mods)
 }
 
 /* Ctrl+Alt+Shift + R toggles right-click mode; + M cycles mouse scale
- * 1x -> 2x -> 4x -> 8x -> 1x; + W toggles scroll mode. Returns 1 if the
- * key was consumed. */
+ * 1x -> 2x -> 4x -> 8x -> 1x; + W toggles scroll mode; + P opens the typed
+ * preferences menu. Returns 1 if the key was consumed. */
 static int handle_hotkey(uint8_t mods, uint8_t usage)
 {
     if (!chord_active(mods))
@@ -143,6 +144,11 @@ static int handle_hotkey(uint8_t mods, uint8_t usage)
                        APP_SCROLL_WHEEL : APP_SCROLL_ARROWS;
         app_set_scroll_mode(mode);
         settings_changed = 1;
+        return 1;
+    }
+    if (usage == 0x13u) {          /* 'p' */
+        scroll_pending = 0;
+        prefs_menu_open();
         return 1;
     }
     return 0;
@@ -216,7 +222,10 @@ static void drain_scroll_arrows(void)
  */
 void app_usb_poll(void)
 {
-    drain_scroll_arrows();
+    if (prefs_menu_active())
+        prefs_menu_poll(combined_mods());
+    else
+        drain_scroll_arrows();
 
     uint8_t raw = combined_mouse_buttons();
     int right = (right_click_mode == APP_RIGHT_CLICK_CTRL_LEFT) &&
@@ -301,6 +310,7 @@ void app_usb_to_adb_init(void)
     synth_click = 0;
     waiting_ctrl_release = 0;
     ctrl_release_seq = 0;
+    prefs_menu_close();
     adb_kbd_set_modifiers(0);
     adb_mouse_add(0, 0, 0);
 }
@@ -325,6 +335,11 @@ int app_take_settings_changed(void)
         return 0;
     settings_changed = 0;
     return 1;
+}
+
+void app_request_settings_save(void)
+{
+    settings_changed = 1;
 }
 
 void app_set_right_click_mode(uint8_t mode)
@@ -433,6 +448,9 @@ void app_on_keyboard_report(uint8_t id, uint8_t mods, const uint8_t *keys)
         int old_idx = key_index(devs[id].keys, k);
         if (old_idx >= 0) {
             new_supp[i] = devs[id].suppressed[old_idx];
+        } else if (prefs_menu_active()) {
+            prefs_menu_key(new_comb, k);
+            new_supp[i] = 1;       /* consumed by the preferences menu */
         } else if (handle_hotkey(new_comb, k)) {
             new_supp[i] = 1;       /* consumed; no ADB event for this key */
         } else {
@@ -471,7 +489,7 @@ void app_on_mouse_report(uint8_t id, uint8_t buttons, int dx, int dy,
     if (sdy < -2048)
         sdy = -2048;
 
-    if (wheel != 0) {
+    if (wheel != 0 && !prefs_menu_active()) {
         if (scroll_mode == APP_SCROLL_ARROWS) {
             int32_t next = scroll_pending + wheel;
             if (next > 1000)

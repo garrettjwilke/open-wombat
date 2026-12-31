@@ -70,7 +70,7 @@ unit-test: | $(BUILD)
 	$(BUILD)/test_adb_unit
 	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -Isrc \
 		tests/host/test_usb_to_adb.c src/app/usb_to_adb.c \
-		src/app/keymap.c src/adb/adb_device.c \
+		src/app/prefs_menu.c src/app/keymap.c src/adb/adb_device.c \
 		-o $(BUILD)/test_usb_to_adb
 	$(BUILD)/test_usb_to_adb
 	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -Isrc \

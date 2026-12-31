@@ -28,8 +28,9 @@ void app_on_mouse_report(uint8_t id, uint8_t buttons, int dx, int dy,
 void app_set_mouse_scale(int scale);
 int app_get_mouse_scale(void);
 
-/* Set by Ctrl+Alt+Shift+R / +M hotkeys; main saves settings to flash. */
+/* Set by hotkeys (R/M/W) or a preferences-menu save; main saves to flash. */
 int app_take_settings_changed(void);
+void app_request_settings_save(void);
 
 /* Right-button behaviour; default APP_RIGHT_CLICK_CTRL_LEFT. */
 void app_set_right_click_mode(uint8_t mode);

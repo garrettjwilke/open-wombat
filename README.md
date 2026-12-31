@@ -75,9 +75,29 @@ follow-up build is pending hardware flash):
   - **M** — cycle mouse scale: 1x → 2x → 4x → 8x → 1x.
   - **W** — toggle scroll mode: arrow-key simulation (default) ↔ true wheel
     (handler 0x77 extension).
+  - **P** — open the typed preferences menu (see below).
   The command key is intercepted (not sent to the Mac); the chord modifiers
-  are still visible as held modifiers. Changes are saved to flash
+  are still visible as held modifiers. R/M/W changes are saved to flash
   immediately and survive power cycles.
+- **Typed preferences menu** (Ctrl+Alt+Shift+P, like stock Wombat): open a
+  text editor (SimpleText/TeachText, or an empty document) first, then press
+  the chord. Once the chord modifiers are released the Wombat types out:
+  ```
+  open-wombat 0.6.0 preferences
+  1 right button is ctrl left click
+  2 mouse speed is 1x
+  3 scroll wheel is arrow keys
+  0 restore defaults
+  123 change, return save, esc cancel
+  ```
+  While the menu is active, normal keyboard input is intercepted (not sent to
+  the Mac). Press **1** to toggle right button (Ctrl+left ↔ real right
+  button), **2** to cycle mouse speed (1/2/4/8x), **3** to toggle scroll wheel
+  (arrow keys ↔ true wheel). Each change previews live and reprints the menu.
+  **Return** saves to flash and exits; **Escape** restores the values from
+  when the menu opened and exits; **0** previews defaults. Text is typed
+  lowercase with unshifted ADB keys, one character per host keyboard poll;
+  wait for the full menu to finish typing before pressing a menu key.
 - Defaults: Ctrl+left right click, mouse scale 1x, arrow-key scroll.
 - Note: saving settings erases the first page of the stock preferences
   region. Rolling back to stock firmware may reset stock preferences.

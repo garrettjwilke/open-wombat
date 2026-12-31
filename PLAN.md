@@ -292,6 +292,18 @@ Emulator NVM model + `tests/emu/test_m4.py` cover corrupt/erased defaults,
 CRC, hotkey interception, save, scale/report behavior, and power-cycle
 persistence. Hardware validation of the flash erase/write and hotkeys is next.
 
+Preferences menu follow-up: Ctrl+Alt+Shift+P opens a stock-style typed menu
+(`src/app/prefs_menu.c`) that prints all current settings through synthetic
+ADB keyboard events once the hotkey modifiers are released. It shows right
+button mode, mouse speed, and scroll wheel mode; keys 1/2/3 preview changes
+(0 previews defaults), each change reprints the menu, Return saves to flash,
+and Escape restores the pre-menu values and exits. Non-modifier keyboard
+input is intercepted while the menu is active; the menu uses unshifted,
+lowercase characters queued as atomic press+release pairs so it cannot stick
+keys or need synthetic Shift state. Emulator tests cover the printed text,
+live preview, CRC/save/no-save on Escape, reprint after change, defaults, and
+power-cycle persistence.
+
 Wheel follow-up: wheel input from report-protocol and 4-byte boot mice now
 feeds two scroll modes. Default `APP_SCROLL_ARROWS` converts ticks into
 atomic synthetic ADB Up/Down arrow pairs with queue-safe pending refill (no

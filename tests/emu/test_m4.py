@@ -274,12 +274,178 @@ def test_hotkeys_save_and_persist():
             "hotkey R again: mouse back to standard handler 1")
 
 
+ADB_ASCII = {}
+_LETTERS = [0x00, 0x0B, 0x08, 0x02, 0x0E, 0x03, 0x05, 0x04, 0x22,
+            0x26, 0x28, 0x25, 0x2E, 0x2D, 0x1F, 0x23, 0x0C, 0x0F,
+            0x01, 0x11, 0x20, 0x09, 0x0D, 0x07, 0x10, 0x06]
+for _i, _c in enumerate(_LETTERS):
+    ADB_ASCII[_c] = chr(ord('a') + _i)
+_DIGITS = [0x1D, 0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1A, 0x1C, 0x19]
+for _i, _c in enumerate(_DIGITS):
+    ADB_ASCII[_c] = chr(ord('0') + _i)
+ADB_ASCII.update({0x31: ' ', 0x24: '\n', 0x2F: '.', 0x2B: ',',
+                  0x1B: '-', 0x29: ';', 0x18: '='})
+_HOTKEY_MODS = {0x36, 0x38, 0x3A, 0xB6, 0xB8, 0xBA}
+
+
+def collect_events(emu, max_rounds=800):
+    events = []
+    idle = 0
+    for _ in range(max_rounds):
+        r = exchange(emu, (0x2C,))
+        if r:
+            events += emu.mac.take_events()
+            idle = 0
+        else:
+            idle += 1
+            if idle >= 5:
+                break
+    return events
+
+
+def decode_menu(events):
+    chars = []
+    last = None
+    for e in events:
+        if e & 0x80:
+            if last != (e & 0x7F):
+                raise AssertionError("unpaired release %#x (last %r)" %
+                                     (e, last))
+            last = None
+        else:
+            if last is not None:
+                raise AssertionError("unpaired press %#x (last %r)" %
+                                     (e, last))
+            last = e
+            if e not in ADB_ASCII:
+                raise AssertionError("unexpected ADB keycode %#x" % e)
+            chars.append(ADB_ASCII[e])
+    if last is not None:
+        raise AssertionError("stuck key %#x" % last)
+    return "".join(chars)
+
+
+def open_menu(emu, dev):
+    press_hotkey(emu, dev, 0x13)      # Ctrl+Alt+Shift+P
+    raw = collect_events(emu)
+    ev = [e for e in raw if e not in _HOTKEY_MODS]
+    return decode_menu(ev)
+
+
+def menu_key(emu, dev, usage):
+    dev.queue_report(1, h.kbd_report(0, [usage]))
+    emu.run_chunks(1, instructions=50000)
+    dev.queue_report(1, h.kbd_report(0, []))
+    emu.run_chunks(1, instructions=50000)
+
+
+def expected_menu(mode, scale, scroll):
+    rb = "real right button" if mode == 1 else "ctrl left click"
+    sw = "true wheel" if scroll == 1 else "arrow keys"
+    return ("open-wombat 0.6.0 preferences\n"
+            "1 right button is %s\n"
+            "2 mouse speed is %dx\n"
+            "3 scroll wheel is %s\n"
+            "0 restore defaults\n"
+            "123 change, return save, esc cancel\n" % (rb, scale, sw))
+
+
+def test_prefs_menu():
+    emu, dev = boot_combo()
+    drain_kbd_events(emu)
+
+    text = open_menu(emu, dev)
+    require(text == expected_menu(0, 1, 0),
+            "prefs menu: Ctrl+Alt+Shift+P types current settings")
+    require(collect_events(emu) == [],
+            "prefs menu: idle after printing")
+
+    # '1' previews real right-click and reprints the menu; not saved yet.
+    menu_key(emu, dev, 0x1E)
+    text = decode_menu(collect_events(emu))
+    require(text == expected_menu(1, 1, 0),
+            "prefs menu: 1 switches right button to real right button")
+    r = exchange(emu, (0x3F,))
+    require(r == [(0x3F, b"\x63\x04")],
+            "prefs menu: preview applies extended handler 4 live")
+    raw = bytes(emu.uc.mem_read(0x1D03F800, 16))
+    require(raw == b"\xff" * 16,
+            "prefs menu: preview does not save settings yet")
+
+    # '2' cycles mouse speed; '3' switches to true wheel.
+    menu_key(emu, dev, 0x1F)
+    text = decode_menu(collect_events(emu))
+    require(text == expected_menu(1, 2, 0),
+            "prefs menu: 2 cycles mouse speed to 2x")
+    menu_key(emu, dev, 0x20)
+    text = decode_menu(collect_events(emu))
+    require(text == expected_menu(1, 2, 1),
+            "prefs menu: 3 switches scroll wheel to true wheel")
+
+    # Escape restores the values from when the menu opened and exits.
+    menu_key(emu, dev, 0x29)
+    require(collect_events(emu) == [],
+            "prefs menu: Escape types nothing and exits")
+    r = exchange(emu, (0x3F,))
+    require(r == [(0x3F, b"\x63\x01")],
+            "prefs menu: Escape restores handler 1")
+    raw = bytes(emu.uc.mem_read(0x1D03F800, 16))
+    require(raw == b"\xff" * 16,
+            "prefs menu: Escape does not save anything")
+    # Keyboard works normally after exiting the menu.
+    dev.queue_report(1, h.kbd_report(0, [0x04]))     # 'a'
+    emu.run_chunks(1, instructions=50000)
+    require(drain_kbd_events(emu) == [0x00],
+            "prefs menu: Escape returns keyboard to normal typing")
+    dev.queue_report(1, h.kbd_report(0, []))
+    emu.run_chunks(1, instructions=50000)
+    drain_kbd_events(emu)
+
+    # Change all three settings and save with Return.
+    text = open_menu(emu, dev)
+    require(text == expected_menu(0, 1, 0), "prefs menu: reopened defaults")
+    menu_key(emu, dev, 0x1E)   # real right button
+    decode_menu(collect_events(emu))
+    menu_key(emu, dev, 0x1F)   # 2x
+    decode_menu(collect_events(emu))
+    menu_key(emu, dev, 0x20)   # true wheel
+    decode_menu(collect_events(emu))
+    menu_key(emu, dev, 0x28)   # Return save
+    require(collect_events(emu) == [],
+            "prefs menu: Return types nothing and exits")
+    check_blob(emu, mode=1, scale=2, scroll=1)
+
+    # Power-cycle: menu and behavior reflect the saved settings.
+    raw, *_ = read_blob(emu)
+    emu2, dev2 = boot_combo(settings=raw)
+    drain_kbd_events(emu2)
+    text = open_menu(emu2, dev2)
+    require(text == expected_menu(1, 2, 1),
+            "prefs menu: reopened after reboot shows saved settings")
+    menu_key(emu2, dev2, 0x1E)   # toggle back to ctrl left
+    decode_menu(collect_events(emu2))
+    menu_key(emu2, dev2, 0x1F)   # 2x -> 4x
+    decode_menu(collect_events(emu2))
+    menu_key(emu2, dev2, 0x20)   # true wheel -> arrows
+    text = decode_menu(collect_events(emu2))
+    require(text == expected_menu(0, 4, 0),
+            "prefs menu: changes reprint the updated menu")
+    menu_key(emu2, dev2, 0x27)   # 0 restore defaults
+    text = decode_menu(collect_events(emu2))
+    require(text == expected_menu(0, 1, 0),
+            "prefs menu: 0 restores defaults in the preview")
+    menu_key(emu2, dev2, 0x28)   # Return save defaults
+    collect_events(emu2)
+    check_blob(emu2, mode=0, scale=1, scroll=0)
+
+
 def main():
     test_invalid_settings_defaults()
     test_legacy_v1_settings()
     test_scroll_arrows_default()
     test_scroll_wheel_hotkey_and_persist()
     test_hotkeys_save_and_persist()
+    test_prefs_menu()
     print("M4 emulator tests passed")
     return 0
 
