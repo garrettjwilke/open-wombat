@@ -255,13 +255,6 @@ static void hub_service_port(hub_t *h, uint8_t port)
         return;
     }
 
-    /* Connect change on an already-known port means a replug. */
-    if (old && (ch & 0x0001)) {
-        remove_addr(old);
-        h->port_addr[port - 1] = 0;
-        old = 0;
-    }
-
     if (old == 0) {
         hub_clear_feature(h, HUB_FEATURE_C_PORT_CONNECTION, port);
         hub_clear_feature(h, HUB_FEATURE_C_PORT_RESET, port);
@@ -512,8 +505,10 @@ void usb_host_task(void)
             hub_t *h = &hubs[i];
             if (!h->active)
                 continue;
-            for (uint8_t p = 1; p <= h->nports; p++)
-                hub_service_port(h, p);
+            for (uint8_t p = 1; p <= h->nports; p++) {
+                if (h->port_addr[p - 1] == 0)
+                    hub_service_port(h, p);
+            }
         }
     }
 }
