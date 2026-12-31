@@ -262,9 +262,11 @@ with host unit tests; non-boot HID interfaces probed for report-protocol mice;
 combo keyboard+mouse devices; multiple keyboards and multiple mice with
 per-device hold counts and combined ADB state; release-on-detach; mouse scaling
 hook (default 1x); M2 hotplug recovery verified on hardware (`3dcbab1`, tag
-`m2-hotplug-verified`). M3 emulator tests cover all of the above. Remaining:
-hardware flash + stability testing, and optionally M4 mappings for ADB
-extended mouse buttons/wheel.
+`m2-hotplug-verified`). M3 emulator tests cover all of the above. Also added two right-click modes (default Ctrl+left click
+synthesis; real ADB extended-mouse button 2 with handler ID 4) selectable via
+`app_set_right_click_mode`, with the default in `src/app/settings.h`.
+Remaining: hardware flash + stability testing of the right-click build, and
+M4 preferences to choose the mode / mouse scale and map wheel/extra buttons.
 
 Deliverables:
 - Boot mouse + HID report parser; wheel button/middle click if present.

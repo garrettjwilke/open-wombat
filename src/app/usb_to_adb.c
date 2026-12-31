@@ -5,7 +5,13 @@
  * own slot and held-key state; ADB key events are emitted on combined
  * transitions (a key released on one keyboard stays held if another
  * keyboard still holds it). Mouse movement accumulates across mice and the
- * ADB left button is pressed if any mouse holds it.
+ * ADB buttons are the OR of all mice's buttons.
+ *
+ * Right button modes:
+ *   APP_RIGHT_CLICK_CTRL_LEFT (default): USB right button synthesizes an ADB
+ *     Control modifier + ADB left-button click (classic Mac contextual click).
+ *   APP_RIGHT_CLICK_REAL: USB right button is reported as ADB extended-mouse
+ *     button 2 (requires the mouse to present handler ID 4).
  */
 
 #include <stdint.h>
@@ -19,13 +25,15 @@ typedef struct {
     uint8_t protocol;      /* APP_PROTO_* */
     uint8_t mods;          /* last USB boot keyboard modifier byte */
     uint8_t keys[6];       /* last USB boot keyboard key usages */
-    uint8_t buttons;       /* last mouse buttons (bit0 left) */
+    uint8_t buttons;       /* last mouse buttons (bit0..3) */
 } hid_state_t;
 
 static hid_state_t devs[APP_MAX_HID];
 static uint8_t key_refs[128];       /* ADB keycode hold counts across devices */
 static volatile uint8_t activity;
 static int mouse_scale = 1;
+static uint8_t right_click_mode = APP_RIGHT_CLICK_CTRL_LEFT;
+static uint8_t synth_ctrl;          /* synthetic Control held for right click */
 
 static uint8_t combined_mods(void)
 {
@@ -37,14 +45,14 @@ static uint8_t combined_mods(void)
     return m;
 }
 
-static uint8_t combined_mouse_button(void)
+static uint8_t combined_mouse_buttons(void)
 {
+    uint8_t b = 0;
     for (int i = 0; i < APP_MAX_HID; i++) {
-        if (devs[i].active && devs[i].protocol == APP_PROTO_MOUSE &&
-            (devs[i].buttons & 1u))
-            return 1;
+        if (devs[i].active && devs[i].protocol == APP_PROTO_MOUSE)
+            b |= (uint8_t)(devs[i].buttons & 0x0Fu);
     }
-    return 0;
+    return b;
 }
 
 static void adb_key_press(uint8_t code)
@@ -67,6 +75,14 @@ static void adb_key_release(uint8_t code)
         adb_kbd_push_event((uint8_t)(0x80u | code));
 }
 
+static void refresh_adb_modifiers(void)
+{
+    uint8_t active = keymap_modifiers_active(combined_mods());
+    if (synth_ctrl)
+        active |= (1u << 3);       /* Control */
+    adb_kbd_set_modifiers(active);
+}
+
 static void update_modifiers(uint8_t old_comb, uint8_t new_comb)
 {
     uint8_t changed = (uint8_t)(old_comb ^ new_comb);
@@ -80,7 +96,42 @@ static void update_modifiers(uint8_t old_comb, uint8_t new_comb)
                 adb_key_release(code);
         }
     }
-    adb_kbd_set_modifiers(keymap_modifiers_active(new_comb));
+    refresh_adb_modifiers();
+}
+
+/* Push the combined mouse state to the ADB engine, applying the current
+ * right-click mode and the synthetic Control press/release ordering. */
+static void commit_mouse(int dx, int dy)
+{
+    uint8_t raw = combined_mouse_buttons();
+    uint8_t adb_buttons;
+    int want_ctrl;
+
+    if (right_click_mode == APP_RIGHT_CLICK_CTRL_LEFT) {
+        want_ctrl = (raw & 0x02u) ? 1 : 0;
+        adb_buttons = (uint8_t)(raw & 0x0Du);   /* left, middle, fourth */
+        if (raw & 0x02u)
+            adb_buttons |= 0x01u;               /* right -> left click */
+    } else {
+        want_ctrl = 0;
+        adb_buttons = raw;                      /* left, right, middle, fourth */
+    }
+
+    if (want_ctrl && !synth_ctrl) {
+        /* Press Ctrl before the synthetic left click. */
+        synth_ctrl = 1;
+        adb_key_press(ADB_KEY_LEFT_CTRL);
+        refresh_adb_modifiers();
+        adb_mouse_add(dx, dy, adb_buttons);
+    } else if (!want_ctrl && synth_ctrl) {
+        /* Release the mouse button before releasing Ctrl. */
+        adb_mouse_add(dx, dy, adb_buttons);
+        synth_ctrl = 0;
+        adb_key_release(ADB_KEY_LEFT_CTRL);
+        refresh_adb_modifiers();
+    } else {
+        adb_mouse_add(dx, dy, adb_buttons);
+    }
 }
 
 void app_usb_to_adb_init(void)
@@ -97,6 +148,8 @@ void app_usb_to_adb_init(void)
         key_refs[i] = 0;
     activity = 0;
     mouse_scale = 1;
+    right_click_mode = APP_RIGHT_CLICK_CTRL_LEFT;
+    synth_ctrl = 0;
     adb_kbd_set_modifiers(0);
     adb_mouse_add(0, 0, 0);
 }
@@ -108,6 +161,27 @@ void app_set_mouse_scale(int scale)
     if (scale > 16)
         scale = 16;
     mouse_scale = scale;
+}
+
+void app_set_right_click_mode(uint8_t mode)
+{
+    if (mode != APP_RIGHT_CLICK_REAL)
+        mode = APP_RIGHT_CLICK_CTRL_LEFT;
+    right_click_mode = mode;
+    adb_device_set_mouse_default_handler(
+        mode == APP_RIGHT_CLICK_REAL ? 4 : 1);
+
+    if (synth_ctrl) {
+        synth_ctrl = 0;
+        adb_key_release(ADB_KEY_LEFT_CTRL);
+        refresh_adb_modifiers();
+    }
+    commit_mouse(0, 0);
+}
+
+uint8_t app_right_click_mode(void)
+{
+    return right_click_mode;
 }
 
 void app_hid_attached(uint8_t id, uint8_t protocol)
@@ -145,7 +219,7 @@ void app_hid_detached(uint8_t id)
     } else {
         devs[id].buttons = 0;
         devs[id].active = 0;
-        adb_mouse_add(0, 0, combined_mouse_button());
+        commit_mouse(0, 0);
     }
 }
 
@@ -162,11 +236,8 @@ void app_on_keyboard_report(uint8_t id, uint8_t mods, const uint8_t *keys)
 {
     if (id >= APP_MAX_HID)
         return;
-    if (!devs[id].active || devs[id].protocol != APP_PROTO_KEYBOARD) {
+    if (!devs[id].active || devs[id].protocol != APP_PROTO_KEYBOARD)
         app_hid_attached(id, APP_PROTO_KEYBOARD);
-        devs[id].active = 1;
-        devs[id].protocol = APP_PROTO_KEYBOARD;
-    }
 
     uint8_t old_comb = combined_mods();
 
@@ -199,7 +270,7 @@ void app_on_mouse_report(uint8_t id, uint8_t buttons, int dx, int dy)
         devs[id].protocol = APP_PROTO_MOUSE;
         devs[id].buttons = 0;
     }
-    devs[id].buttons = buttons & 0x07u;
+    devs[id].buttons = buttons & 0x0Fu;
 
     int32_t sdx = (int32_t)dx * mouse_scale;
     int32_t sdy = (int32_t)dy * mouse_scale;
@@ -212,7 +283,7 @@ void app_on_mouse_report(uint8_t id, uint8_t buttons, int dx, int dy)
     if (sdy < -2048)
         sdy = -2048;
 
-    adb_mouse_add(sdx, sdy, combined_mouse_button());
+    commit_mouse((int)sdx, (int)sdy);
     activity = 1;
 }
 

@@ -7,6 +7,9 @@
 #define APP_PROTO_KEYBOARD 1
 #define APP_PROTO_MOUSE 2
 
+#define APP_RIGHT_CLICK_CTRL_LEFT 0   /* USB right button -> Ctrl + left click */
+#define APP_RIGHT_CLICK_REAL      1   /* USB right button -> ADB button 2 */
+
 void app_usb_to_adb_init(void);
 
 /* Called by the USB host layer when a HID interface slot appears/disappears. */
@@ -18,6 +21,10 @@ void app_on_mouse_report(uint8_t id, uint8_t buttons, int dx, int dy);
 
 /* Mouse movement multiplier (default 1). */
 void app_set_mouse_scale(int scale);
+
+/* Right-button behaviour; default APP_RIGHT_CLICK_CTRL_LEFT. */
+void app_set_right_click_mode(uint8_t mode);
+uint8_t app_right_click_mode(void);
 
 int app_kbd_caps_led_on(void);
 

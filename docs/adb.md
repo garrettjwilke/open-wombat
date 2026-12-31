@@ -77,11 +77,29 @@ The Wombat acts as an ADB device when converting USB peripherals to ADB.
   held count across devices; modifier state (reg2) is the OR of all keyboards.
   When a HID interface disappears, its held keys/modifiers are released and
   change-only events are queued so the Mac never sees stuck keys.
-- Multiple mice combine movement (deltas add) and the ADB left button is an OR
-  across mice. A mouse disconnect releases the button if no other mouse holds
-  it. Boot and report-protocol mice both feed the same path. Wheel and extra
-  buttons are decoded/stored by the report parser but the standard ADB mouse
-  protocol only carries one button; mapping extra buttons/wheel needs M4
-  preferences / extended mouse protocol work.
+- Multiple mice combine movement (deltas add) and buttons are the OR across
+  mice (bits 0..3 = left, right, middle, fourth). A mouse disconnect releases
+  buttons no other mouse holds. Boot and report-protocol mice both feed the
+  same path. Wheel is decoded by the report parser but not yet mapped.
+- **Right-click modes** (`app_set_right_click_mode`):
+  - `APP_RIGHT_CLICK_CTRL_LEFT` (default): USB right button synthesizes an
+    ADB Control key press (keycode 0x36, keyboard reg2 Control bit) followed
+    by an ADB left-button click; release sends mouse-up before Ctrl-up. This
+    is the classic Mac contextual-click gesture. Ctrl is reference-counted
+    with any physical Ctrl so held modifiers stay consistent.
+  - `APP_RIGHT_CLICK_REAL`: USB right button is reported as ADB button 2 via
+    the Apple Extended Mouse Protocol. The ADB mouse then presents default
+    handler ID 4 and Talk reg0 returns 3 bytes:
+    byte0 = left button + Y low 7 bits,
+    byte1 = right button + X low 7 bits,
+    byte2 = middle button (bit7) | Y high 3 bits (6..4) | fourth button
+    (bit3) | X high 3 bits (2..0). Left/middle/fourth buttons pass through.
+    This requires an OS/driver that understands extended mouse reports;
+    otherwise use the default Ctrl+left mode.
+  - `src/app/settings.h` holds the compile-time default
+    (`SETTINGS_DEFAULT_RIGHT_CLICK_MODE`, Ctrl+left); M4 preferences storage
+    will set it at runtime. Build with
+    `-DSETTINGS_DEFAULT_RIGHT_CLICK_MODE=APP_RIGHT_CLICK_REAL` to test the
+    real-right mode before the settings menu exists.
 - `app_set_mouse_scale()` multiplies mouse deltas (default 1x, range 1..16);
   a future settings/menu item can change it at runtime.

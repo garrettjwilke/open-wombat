@@ -19,6 +19,7 @@
 #include "pic32/time.h"
 #include "adb/adb_device.h"
 #include "app/usb_to_adb.h"
+#include "app/settings.h"
 #include "usb/usb_host.h"
 
 #define LED_A_MASK     (1u << 7)   /* RB7 -> D2 (A) */
@@ -57,6 +58,8 @@ int main(void)
 
     app_usb_to_adb_init();
     adb_device_init();
+    app_set_right_click_mode(SETTINGS_DEFAULT_RIGHT_CLICK_MODE);
+    app_set_mouse_scale(SETTINGS_DEFAULT_MOUSE_SCALE);
     usb_host_init();
 
     int led_a_on = 1, led_b_on = 0;

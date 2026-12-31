@@ -43,6 +43,13 @@ recovers. Removing a device emits ADB release events for held keys/buttons.
 - Mouse scaling hook (`app_set_mouse_scale`, default 1x).
 - `make test` runs host HID-parser/ADB unit tests and M1/M2/M3 emulator suites.
 
+M3 was sanity-checked on hardware once (keyboard, mouse, and hotplug with the
+Launch + DeathAdder Elite). The right-click-mode addition is newer and pending
+a hardware flash: default mode makes the USB right button emit ADB Ctrl +
+left click (classic Mac contextual click); `APP_RIGHT_CLICK_REAL` instead uses
+ADB Extended Mouse handler ID 4 with a real button 2. `src/app/settings.h`
+sets the default (Ctrl+left click) until M4 preferences exist.
+
 The hardware-verified M2 binary remains available with
 `git checkout m2-hotplug-verified` (or `m2-hardware-verified` for the earlier
 non-hotplug build).

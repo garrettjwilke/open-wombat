@@ -1,4 +1,4 @@
-/* Host-compiled unit checks for pure ADB device logic (SRQ decision). */
+/* Host-compiled unit checks for ADB device logic: SRQ, standard/extended mouse. */
 
 #include <assert.h>
 #include <stdint.h>
@@ -7,10 +7,51 @@
 #include "adb/adb_device.h"
 #include "adb/adb_hal.h"
 
+static uint8_t q_cmd;
+static int q_cmd_valid;
+static uint8_t q_data[4];
+static int q_data_len;
+static uint8_t reply[8];
+static int reply_len;
+
 void adb_hal_init(void) {}
-int adb_hal_recv_command(uint8_t *cmd) { (void)cmd; return 0; }
-int adb_hal_recv_data(uint8_t *buf, int len) { (void)buf; (void)len; return 0; }
-void adb_hal_send_data(const uint8_t *buf, int len) { (void)buf; (void)len; }
+
+int adb_hal_recv_command(uint8_t *cmd)
+{
+    if (!q_cmd_valid)
+        return 0;
+    *cmd = q_cmd;
+    q_cmd_valid = 0;
+    return 1;
+}
+
+int adb_hal_recv_data(uint8_t *buf, int len)
+{
+    for (int i = 0; i < len; i++)
+        buf[i] = i < q_data_len ? q_data[i] : 0;
+    return len;
+}
+
+void adb_hal_send_data(const uint8_t *buf, int len)
+{
+    if (len > (int)sizeof(reply))
+        len = sizeof(reply);
+    for (int i = 0; i < len; i++)
+        reply[i] = buf[i];
+    reply_len = len;
+}
+
+static int run_cmd(uint8_t cmd, const uint8_t *data, int dlen)
+{
+    reply_len = -1;
+    q_cmd = cmd;
+    q_cmd_valid = 1;
+    q_data_len = dlen;
+    for (int i = 0; i < dlen && i < 4; i++)
+        q_data[i] = data[i];
+    adb_device_poll();
+    return reply_len;
+}
 
 int main(void)
 {
@@ -44,6 +85,43 @@ int main(void)
     adb_device_reset();
     adb_mouse_add(0, 0, 1);
     assert(adb_device_srq_wanted(0x2C) == 1);
+
+    /* Standard mouse protocol (handler 1): 2-byte register 0, left button. */
+    adb_device_reset();
+    adb_mouse_add(10, -5, 0x01);
+    assert(run_cmd(0x3C, 0, 0) == 2);
+    assert(reply[0] == 0x7B && reply[1] == 0x0A);   /* left down, y=-5, x=10 */
+
+    /* Switch mouse handler to 4 (Extended Mouse Protocol) via Listen reg3. */
+    {
+        uint8_t d[2] = {0x63, 0x04};
+        assert(run_cmd(0x3B, d, 2) == -1);
+    }
+    /* Left+right pressed, dx=+5, dy=+3 -> 3-byte extended report. */
+    adb_mouse_add(5, 3, 0x03);
+    assert(run_cmd(0x3C, 0, 0) == 3);
+    assert(reply[0] == 0x03);   /* left down, y low */
+    assert(reply[1] == 0x05);   /* right down, x low */
+    assert(reply[2] == 0x88);   /* middle/fourth up, high bits 0 */
+
+    /* Right button only, negative deltas: sign-extended high bits. */
+    adb_mouse_add(-3, -5, 0x02);
+    assert(run_cmd(0x3C, 0, 0) == 3);
+    assert(reply[0] == 0xFB);   /* left up, y=-5 */
+    assert(reply[1] == 0x7D);   /* right down, x=-3 */
+    assert(reply[2] == 0xFF);   /* middle/fourth up, yhi=7, xhi=7 */
+
+    /* Handler default persists over ADB reset; handler 1 restores 2 bytes. */
+    adb_device_set_mouse_default_handler(4);
+    adb_device_reset();
+    adb_mouse_add(0, 0, 0x02);  /* right pressed */
+    assert(run_cmd(0x3C, 0, 0) == 3);
+    assert(reply[1] == 0x00);   /* right down, x=0 */
+    adb_device_set_mouse_default_handler(1);
+    adb_device_reset();
+    adb_mouse_add(0, 0, 0x02);
+    assert(run_cmd(0x3C, 0, 0) == 2);
+    assert(reply[0] == 0x80 && reply[1] == 0x00); /* standard: right ignored */
 
     puts("ADB unit tests passed");
     return 0;

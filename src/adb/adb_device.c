@@ -43,6 +43,7 @@
 
 static uint8_t kbd_addr, kbd_handler, kbd_flags;
 static uint8_t mouse_addr, mouse_handler, mouse_flags;
+static uint8_t mouse_default_handler = MOUSE_DEFAULT_HANDLER;
 
 static uint8_t kbd_events[KBD_EVENT_QUEUE];
 static int kbd_ev_head, kbd_ev_count;
@@ -62,13 +63,19 @@ static void kbd_queue_clear(void)
     kbd_ev_count = 0;
 }
 
+void adb_device_set_mouse_default_handler(uint8_t handler)
+{
+    mouse_default_handler = handler ? handler : MOUSE_DEFAULT_HANDLER;
+    mouse_handler = mouse_default_handler;
+}
+
 void adb_device_reset(void)
 {
     kbd_addr = KBD_DEFAULT_ADDR;
     kbd_handler = KBD_DEFAULT_HANDLER;
     kbd_flags = 0x60;
     mouse_addr = MOUSE_DEFAULT_ADDR;
-    mouse_handler = MOUSE_DEFAULT_HANDLER;
+    mouse_handler = mouse_default_handler;
     mouse_flags = 0x60;
     kbd_queue_clear();
     kbd_mods_active = 0;
@@ -120,10 +127,10 @@ void adb_mouse_add(int dx, int dy, uint8_t buttons)
         ny = -4096;
     mouse_dx = (int16_t)nx;
     mouse_dy = (int16_t)ny;
-    if (dx != 0 || dy != 0 ||
-        (buttons & 0x01u) != (mouse_buttons & 0x01u))
+    buttons &= 0x0Fu;
+    if (dx != 0 || dy != 0 || buttons != mouse_buttons)
         mouse_dirty = 1;
-    mouse_buttons = buttons & 0x01;
+    mouse_buttons = buttons;
 }
 
 uint8_t adb_kbd_addr(void)
@@ -187,8 +194,23 @@ static int mouse_talk(int reg, uint8_t *reply)
         int dy = clamp7(mouse_dy);
         mouse_dx = (int16_t)(mouse_dx - dx);
         mouse_dy = (int16_t)(mouse_dy - dy);
-        uint8_t btn = (mouse_buttons & 0x01u) ? 0x00u : 0x80u;
-        reply[0] = (uint8_t)(btn | ((uint8_t)dy & 0x7Fu));
+        uint8_t left = (mouse_buttons & 0x01u) ? 0x00u : 0x80u;
+        reply[0] = (uint8_t)(left | ((uint8_t)dy & 0x7Fu));
+        if (mouse_handler == 4) {
+            /* Apple Extended Mouse protocol: 3-byte register 0.
+             * byte0 = left button + Y low 7 bits
+             * byte1 = right button + X low 7 bits
+             * byte2 = middle button | Y high 3 | fourth button | X high 3 */
+            uint8_t right = (mouse_buttons & 0x02u) ? 0x00u : 0x80u;
+            uint8_t middle = (mouse_buttons & 0x04u) ? 0x00u : 0x80u;
+            uint8_t fourth = (mouse_buttons & 0x08u) ? 0x00u : 0x08u;
+            uint8_t xhi = (dx < 0) ? 0x07u : 0x00u;
+            uint8_t yhi = (dy < 0) ? 0x07u : 0x00u;
+            reply[1] = (uint8_t)(right | ((uint8_t)dx & 0x7Fu));
+            reply[2] = (uint8_t)(middle | (yhi << 4) | fourth | xhi);
+            mouse_dirty = (mouse_dx != 0 || mouse_dy != 0) ? 1 : 0;
+            return 3;
+        }
         reply[1] = (uint8_t)((uint8_t)dx & 0x7Fu);
         mouse_dirty = (mouse_dx != 0 || mouse_dy != 0) ? 1 : 0;
         return 2;
