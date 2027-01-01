@@ -78,17 +78,51 @@ The Wombat acts as an ADB device when converting USB peripherals to ADB.
   device class 1 (mouse), button count 4. `Talk reg1` returns no data for
   handler 1. The 8-byte reply is what Apple's ADB Manager / AppleADBMouse
   checks before accepting a handler-4 extended mouse.
-- **Reg 2 (handler 0x77 only, host configuration protocol v1):** 2 bytes:
-  byte 0 bits 7..4 = protocol version (1), bit 0 = right-click mode
-  (0 = Ctrl+left, 1 = real right button), bit 1 = scroll mode
-  (0 = arrow keys, 1 = true wheel), bit 2 = host configured; byte 1 = mouse
-  scale (1..16). `Talk reg2` returns the current settings. `Listen reg2`
-  validates the version and scale, applies the settings live (the host must
-  then read them back if it wants confirmation), sets host_configured, and
-  schedules a flash save. A smart host such as crisp OS selects handler 0x77,
-  reads reg 2, and turns on true-wheel mode once when host_configured is 0;
-  later explicit choices in the host GUI (including arrow-key mode) persist
-  and are not overridden on the next boot.
+- **Reg 2 (handler 0x77 only, host configuration protocol v2/v3):** until a
+  host sends the v3 hello, `Talk reg2` returns two bytes: byte 0 bits 7..4 =
+  protocol version (2), bit 0 = right-click mode (0 = Ctrl+left, 1 = real
+  right button), bit 1 = scroll mode (0 = arrow keys, 1 = true wheel), bit 2
+  = host configured; byte 1 = mouse scale (1..16). While a v2 mailbox
+  response is pending, `Talk reg2` returns the next two response bytes
+  instead. `Listen [0x30, 0x00]` enables protocol v3. After that, `Talk reg2`
+  always returns an 8-byte status block and is never replaced by mailbox
+  bytes: `[0x57, 3, firmware, flags, scale, custom_count, active, generation]`.
+  Flags: bit 0 right-click, bit 1 true wheel, bit 2 host configured, bit 3
+  snapshot transfer pending, bit 4 profile write pending. `Listen reg2` is
+  then 8 bytes: byte 0 high nibble 3, low nibble command, byte 1 argument.
+  Commands: `0`/`1` abort, `2` start a RAM snapshot read, `3` begin profile
+  write (arg = custom slot), `4` set active profile, `5` apply settings
+  (`byte 2` flags, `byte 3` scale), `6` write the next 6 profile bytes in
+  `byte 2..7`, `7` begin profile write (arg = profile id, including built-ins
+  0..1), `8` begin a one-record read (arg = profile id). Snapshot or record
+  chunks are read from `Talk reg1` while a transfer is pending:
+  `[seq, 6 data bytes, crc8]`. The snapshot is an 8-byte status header plus
+  ten 40-byte profile records loaded from RAM. Command 8 transfers one
+  40-byte record (seven chunks). Hosts use command 8 for profile reads
+  because a full 408-byte snapshot is unreliable on real Mac ADB hardware.
+  Any new v3 command, `Listen [0x24, 0x00]`, handler change, or ADB reset
+  aborts a stuck read or write so recovery does not need a power cycle.
+  v2 `Listen reg2` still accepts:
+  - high nibble `1`: legacy/basic config write (`byte 1` = scale), applies the
+    settings live, sets host_configured, and schedules a flash save.
+  - high nibble `2`: command (`byte 0` low nibble) + argument (`byte 1`):
+    `0` = begin profile write (arg = custom slot, then the next 20 `Listen`
+    packets carry the 40-byte record in two-byte chunks), `1` = begin profile
+    read (arg = profile id; response is a 42-byte mailbox reply over 21 Talks:
+    header `[0xA5, 40]` followed by the 40-byte record), `2` = set active
+    profile (arg = id), `3` = summary (one Talk response:
+    `[custom_count, active_id]`), `4` = clear/abort. The profile record's 4
+    reserved bytes hold a little-endian FNV-1a checksum over the 16-byte name
+    and 20 key bytes; records with a bad checksum are rejected on write and
+    load. Hosts should leave a few milliseconds between consecutive polled
+    ADB commands so the open-wombat main loop can re-arm its ADB receiver.
+    Flash erase/program polls ADB between words so the Mac stays alive during
+    a save.
+  The host pauses/coordinates ADB transfers and profile flushes are deferred
+  until the host has been idle for a short time. A smart host such as crisp OS
+  selects handler 0x77, reads reg 2, and turns on true-wheel mode once when
+  host_configured is 0; later explicit choices in the host GUI (including
+  arrow-key mode) persist and are not overridden on the next boot.
 - **Reg 3:** status/handler ID.
 
 ## USB HID mapping (`src/app/keymap.c`)
@@ -179,7 +213,7 @@ The Wombat acts as an ADB device when converting USB peripherals to ADB.
     and the post-character delay has elapsed.
   - Menu contents:
     ```
-    open-wombat 0.6.0 preferences
+    open-wombat 0.7.3 preferences
     1 right button is ctrl left click | real right button
     2 mouse speed is 1x | 2x | 4x | 8x
     3 scroll wheel is arrow keys | true wheel
@@ -194,6 +228,26 @@ The Wombat acts as an ADB device when converting USB peripherals to ADB.
     saves current values to flash via `app_request_settings_save()` and exits;
     **Escape** reapplies the snapshot taken when the menu opened and exits.
     Keypad 1/2/3/0 also work.
+- **Game controller profiles:** built-in profiles 0..1 (Arrows, WASD) use the
+  same 20-slot key map as custom profiles and can be remapped or renamed.
+  Up to eight custom profiles (ids 2..9) live
+  in the second 1 KB settings page at physical `0x1D03FC00` as a 416-byte
+  blob (magic `0x4F575032`, version 3, size 416, custom count, active id,
+  2 built-in records, 8 custom records, CRC32). Version 2 336-byte blobs still
+  load: custom profiles are kept and built-ins take the current defaults.
+  Each 40-byte record is a 16-byte name (NUL
+  terminated) + 20 ADB keycodes (0xFF = unmapped) + 4-byte FNV-1a checksum.
+  Version 1 blobs (without the checksum) are rejected and reset to built-ins. The 20
+  control slots are D-pad/left-stick up/down/left/right, face buttons
+  west/south/east/north, L1/R1/L2/R2, Select/Start, L3/R3, and right-stick
+  up/down/left/right. Mapped right-stick directions emit
+  keys; if all four are unmapped the right stick keeps acting as a mouse.
+  Default Arrows maps Square/Cross/Circle/Triangle to A/Z/X/S, L1/R1 to Q/W,
+  Select to Escape, and Start to Return. Default WASD maps those face buttons
+  to J/N/M/K, L1/R1 to U/I, Select to Escape, and Start to Return. Both keep
+  R2 as Tab, L2 as unbound, and Select + D-pad built-in switching.
+  Custom/profile changes, including Select+D-pad built-in switching, are
+  saved to flash after a short host-idle delay.
 - **Saved settings:** `src/app/settings.c` reads/writes a 16-byte blob at
   physical `0x1D03F800` (first 1 KB page of the stock preferences area):
   magic `0x4F574234`, version 3, size 16, `right_click_mode` (byte 8),

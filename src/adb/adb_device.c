@@ -23,6 +23,8 @@
 
 #include "adb/adb_hal.h"
 #include "adb/adb_device.h"
+#include "app/gamepad_profiles.h"
+#include "app/version.h"
 
 #define KBD_DEFAULT_ADDR 2
 #define MOUSE_DEFAULT_ADDR 3
@@ -49,6 +51,7 @@ static uint8_t config_mouse_scale = 1;
 static uint8_t config_scroll_mode = 0;
 static uint8_t config_host_configured = 0;
 static uint8_t config_pending = 0;
+static volatile uint32_t config_activity;
 
 static uint8_t kbd_events[KBD_EVENT_QUEUE];
 static int kbd_ev_head, kbd_ev_count;
@@ -63,6 +66,123 @@ static int mouse_wheel;
 static uint8_t mouse_buttons;
 static uint8_t mouse_dirty;   /* pending data/button change for SRQ */
 static int mouse_talk_seq;
+#ifdef __mips__
+#define OW_HI_BSS __attribute__((section(".bsshi")))
+#else
+#define OW_HI_BSS
+#endif
+
+static uint8_t v3_active;
+static uint8_t xfer_active;
+static uint8_t xfer_seq;
+/* Volatile so the MIPS compiler cannot narrow these to bytes or fold the
+ * 408-byte snapshot length into a flag. */
+static volatile uint16_t xfer_off;
+static volatile uint16_t xfer_len;
+static uint8_t xfer_buf[ADB_OW_V3_SNAPSHOT_SIZE] OW_HI_BSS;
+
+static void ow_abort_transfers(void)
+{
+    gp_profiles_clear_response();
+    gp_profiles_write_abort();
+    xfer_active = 0;
+    xfer_off = 0;
+    xfer_len = 0;
+}
+
+static uint8_t crc8(const uint8_t *p, int n)
+{
+    uint8_t c = 0;
+    for (int i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int b = 0; b < 8; b++)
+            c = (uint8_t)((c & 0x80u) ? ((c << 1) ^ 0x07u) : (c << 1));
+    }
+    return c;
+}
+
+static void v3_fill_status(uint8_t *reply)
+{
+    reply[0] = ADB_OW_V3_STATUS_MAGIC;
+    reply[1] = ADB_MOUSE_CONFIG_VERSION_V3;
+    reply[2] = OPEN_WOMBAT_VERSION_PACKED;
+    reply[3] = (uint8_t)((config_right_click & 1u) |
+                         ((config_scroll_mode & 1u) << 1) |
+                         ((config_host_configured & 1u) << 2) |
+                         ((xfer_active & 1u) << 3) |
+                         ((gp_profiles_write_active() & 1u) << 4));
+    reply[4] = config_mouse_scale;
+    reply[5] = (uint8_t)gp_profiles_custom_count();
+    reply[6] = (uint8_t)gp_profiles_active();
+    reply[7] = gp_profiles_generation();
+}
+
+static void v3_fill_empty_record(uint8_t *dst)
+{
+    for (int i = 0; i < GP_PROFILE_RECORD_SIZE; i++)
+        dst[i] = 0;
+    dst[GP_PROFILE_NAME_LEN - 1] = 0;
+    for (int i = 0; i < GP_KEY_COUNT; i++)
+        dst[GP_PROFILE_NAME_LEN + i] = GP_PROFILE_KEY_NONE;
+}
+
+static void v3_copy_record(uint8_t *dst, int id)
+{
+    gp_profile_t rec;
+    if (gp_profile_get_record(id, &rec) == 0) {
+        const uint8_t *src = (const uint8_t *)&rec;
+        for (int i = 0; i < GP_PROFILE_RECORD_SIZE; i++)
+            dst[i] = src[i];
+    } else {
+        v3_fill_empty_record(dst);
+    }
+}
+
+static void v3_start_xfer(uint16_t len)
+{
+    xfer_len = len;
+    xfer_off = 0;
+    xfer_seq = 0;
+    xfer_active = 1;
+}
+
+static int v3_build_snapshot(void)
+{
+    v3_fill_status(xfer_buf);
+    xfer_buf[3] = (uint8_t)(xfer_buf[3] & 0x07u);
+    for (int id = 0; id < GP_MAX_PROFILES; id++) {
+        v3_copy_record(xfer_buf + ADB_OW_V3_SNAPSHOT_HDR +
+                       id * GP_PROFILE_RECORD_SIZE, id);
+    }
+    v3_start_xfer(ADB_OW_V3_SNAPSHOT_SIZE);
+    return 0;
+}
+
+static int v3_build_record(int id)
+{
+    if (id < 0 || id >= GP_MAX_PROFILES)
+        return -1;
+    v3_copy_record(xfer_buf, id);
+    v3_start_xfer(GP_PROFILE_RECORD_SIZE);
+    return 0;
+}
+
+static int v3_next_chunk(uint8_t *reply)
+{
+    if (!xfer_active)
+        return 0;
+    reply[0] = xfer_seq;
+    for (int i = 0; i < 6; i++) {
+        uint16_t idx = (uint16_t)(xfer_off + i);
+        reply[1 + i] = idx < xfer_len ? xfer_buf[idx] : 0;
+    }
+    reply[7] = crc8(reply, 7);
+    xfer_off = (uint16_t)(xfer_off + 6);
+    xfer_seq++;
+    if (xfer_off >= xfer_len)
+        xfer_active = 0;
+    return 8;
+}
 
 static void kbd_queue_clear(void)
 {
@@ -81,6 +201,11 @@ void adb_device_set_mouse_config(uint8_t right_click_mode, uint8_t mouse_scale,
     config_mouse_scale = mouse_scale;
     config_scroll_mode = scroll_mode ? 1 : 0;
     config_host_configured = host_configured ? 1 : 0;
+}
+
+uint32_t adb_device_config_activity(void)
+{
+    return config_activity;
 }
 
 int adb_device_take_mouse_config(uint8_t *right_click_mode, uint8_t *mouse_scale,
@@ -125,6 +250,8 @@ void adb_device_reset(void)
     mouse_wheel = 0;
     mouse_buttons = 0;
     mouse_dirty = 0;
+    v3_active = 0;
+    ow_abort_transfers();
 }
 
 void adb_device_init(void)
@@ -298,6 +425,9 @@ static int mouse_talk(int reg, uint8_t *reply)
         return 2;
     }
     case REG1:
+        if (mouse_handler == ADB_MOUSE_HANDLER_WHEEL && v3_active &&
+            xfer_active)
+            return v3_next_chunk(reply);
         if (mouse_handler == 4 || mouse_handler == ADB_MOUSE_HANDLER_WHEEL) {
             /* Extended mouse info: 4-char ID, resolution (LE), class,
              * button count. Hosts check for an 8-byte reply before treating
@@ -316,6 +446,15 @@ static int mouse_talk(int reg, uint8_t *reply)
     case REG2:
         if (mouse_handler != ADB_MOUSE_HANDLER_WHEEL)
             return 0;
+        config_activity++;
+        if (v3_active) {
+            v3_fill_status(reply);
+            return 8;
+        }
+        if (gp_profiles_response_pending()) {
+            (void)gp_profiles_read_next(reply);
+            return 2;
+        }
         reply[0] = (uint8_t)((ADB_MOUSE_CONFIG_VERSION << 4) |
                              (config_right_click & 1u) |
                              ((config_scroll_mode & 1u) << 1) |
@@ -387,25 +526,117 @@ static void adb_handle_command(uint8_t cmd)
         if (op == CMD_TALK) {
             n = mouse_talk(reg, reply);
         } else if (op == CMD_LISTEN) {
-            uint8_t data[2] = {0, 0};
-            if (adb_hal_recv_data(data, 2) != 2)
+            uint8_t data[8] = {0};
+            int dlen = (reg == REG2 && v3_active) ? 8 : 2;
+            int got = adb_hal_recv_data(data, dlen);
+            if (got != dlen && !(reg == REG2 && v3_active && got == 2))
                 return;
             if (reg == REG3) {
                 set_address_handler(&mouse_addr, &mouse_flags, &mouse_handler,
                                     data);
-                if (mouse_handler != ADB_MOUSE_HANDLER_WHEEL)
+                ow_abort_transfers();
+                if (mouse_handler != ADB_MOUSE_HANDLER_WHEEL) {
                     mouse_wheel = 0;
+                    v3_active = 0;
+                }
             } else if (reg == REG2 &&
                        mouse_handler == ADB_MOUSE_HANDLER_WHEEL) {
-                uint8_t version = (uint8_t)(data[0] >> 4);
-                uint8_t scale = data[1];
-                if (version == ADB_MOUSE_CONFIG_VERSION &&
-                    scale >= 1 && scale <= 16) {
-                    config_right_click = data[0] & 1u;
-                    config_scroll_mode = (uint8_t)((data[0] >> 1) & 1u);
-                    config_host_configured = 1;
-                    config_mouse_scale = scale;
-                    config_pending = 1;
+                config_activity++;
+                /* 0x24/0x00 always aborts a stuck v2/v3 transfer so recovery
+                 * does not require a power cycle. */
+                if (data[0] == 0x24u && data[1] == 0x00u) {
+                    ow_abort_transfers();
+                } else if (data[0] == 0x30u && data[1] == 0x00u) {
+                    ow_abort_transfers();
+                    v3_active = 1;
+                } else if (v3_active && got == 8) {
+                    uint8_t vcmd = data[0] & 0x0Fu;
+                    uint8_t arg = data[1];
+                    if ((data[0] >> 4) != ADB_MOUSE_CONFIG_VERSION_V3) {
+                        /* Ignore malformed v3 packets. */
+                    } else if (vcmd == 6) {
+                        if (gp_profiles_write_active())
+                            (void)gp_profiles_write_data(&data[2], 6);
+                    } else {
+                        ow_abort_transfers();
+                        switch (vcmd) {
+                        case 0:     /* re-hello / abort */
+                        case 1:     /* abort */
+                            break;
+                        case 2:     /* snapshot read */
+                            (void)v3_build_snapshot();
+                            break;
+                        case 3:     /* profile write begin, arg = custom slot */
+                            (void)gp_profiles_write_begin(arg);
+                            break;
+                        case 7:     /* profile write begin, arg = profile id */
+                            (void)gp_profiles_write_begin_id(arg);
+                            break;
+                        case 8:     /* one 40-byte profile record, arg = id */
+                            (void)v3_build_record(arg);
+                            break;
+                        case 4:     /* set active */
+                            if (gp_profiles_set_active(arg) == 0)
+                                gp_profiles_mark_dirty();
+                            break;
+                        case 5: {   /* apply settings */
+                            uint8_t scale = data[3];
+                            if (scale >= 1 && scale <= 16) {
+                                config_right_click = data[2] & 1u;
+                                config_scroll_mode =
+                                    (uint8_t)((data[2] >> 1) & 1u);
+                                config_host_configured = 1;
+                                config_mouse_scale = scale;
+                                config_pending = 1;
+                                gp_profiles_bump_generation();
+                            }
+                            break;
+                        }
+                        default:
+                            break;
+                        }
+                    }
+                } else if (gp_profiles_write_active()) {
+                    (void)gp_profiles_write_data(data, 2);
+                } else if ((data[0] >> 4) == ADB_MOUSE_CONFIG_VERSION) {
+                    uint8_t cmd = data[0] & 0x0Fu;
+                    uint8_t arg = data[1];
+                    /* Any new mailbox command aborts a stale/partial response
+                     * left behind by an interrupted profile read. */
+                    gp_profiles_clear_response();
+                    switch (cmd) {
+                    case 0:
+                        (void)gp_profiles_write_begin(arg);
+                        break;
+                    case 1:
+                        (void)gp_profiles_read_begin(arg);
+                        break;
+                    case 2:
+                        if (gp_profiles_set_active(arg) == 0)
+                            gp_profiles_mark_dirty();
+                        break;
+                    case 3:
+                        (void)gp_profiles_summary_begin();
+                        break;
+                    case 4:     /* explicit clear/abort response mailbox */
+                    default:
+                        ow_abort_transfers();
+                        break;
+                    }
+                } else {
+                    uint8_t version = (uint8_t)(data[0] >> 4);
+                    uint8_t scale = data[1];
+                    if (version == ADB_MOUSE_CONFIG_WRITE_V1 &&
+                        scale >= 1 && scale <= 16) {
+                        ow_abort_transfers();
+                        config_right_click = data[0] & 1u;
+                        config_scroll_mode =
+                            (uint8_t)((data[0] >> 1) & 1u);
+                        config_host_configured = 1;
+                        config_mouse_scale = scale;
+                        config_pending = 1;
+                        gp_profiles_bump_generation();
+                    }
                 }
             }
         }

@@ -27,6 +27,7 @@
 #include "app/prefs_menu.h"
 #include "app/usb_to_adb.h"
 #include "adb/adb_device.h"
+#include "app/gamepad_profiles.h"
 
 typedef struct {
     uint8_t active;
@@ -53,7 +54,7 @@ static volatile uint8_t settings_changed;
 static uint8_t gamepad_mouse_buttons;
 static uint8_t gamepad_mods;
 static uint8_t gamepad_keys[16];      /* held synthetic ADB keycodes */
-static uint8_t gamepad_profile;       /* APP_PROFILE_* */
+static uint8_t gamepad_last_profile;  /* active profile id last polled */
 static uint8_t gamepad_prev_dir;
 static int32_t gamepad_acc_x, gamepad_acc_y;
 
@@ -305,7 +306,7 @@ void app_usb_to_adb_init(void)
     gamepad_mods = 0;
     for (int i = 0; i < 16; i++)
         gamepad_keys[i] = 0;
-    gamepad_profile = 0;
+    gamepad_last_profile = 0xFF;
     gamepad_prev_dir = 0;
     gamepad_acc_x = 0;
     gamepad_acc_y = 0;
@@ -402,26 +403,6 @@ uint8_t app_host_configured(void)
 
 #define APP_PROFILE_ARROWS 0
 #define APP_PROFILE_WASD   1
-#define APP_PROFILE_KEYPAD 2
-#define APP_PROFILE_FLIGHT 3
-
-typedef struct {
-    uint8_t up, down, left, right;
-    uint8_t west, south, east, north;
-    uint8_t r1;
-    uint8_t r2_mouse;
-} gamepad_profile_t;
-
-static const gamepad_profile_t gamepad_profiles[4] = {
-    /* ARROWS */
-    { 0x3E, 0x3D, 0x3B, 0x3C, 0x0D, 0x31, 0x38, 0x0F, 0x37, 0 },
-    /* WASD */
-    { 0x0D, 0x01, 0x00, 0x02, 0x0E, 0x31, 0x38, 0x0C, 0x37, 0 },
-    /* KEYPAD */
-    { 0x5B, 0x54, 0x56, 0x58, 0x57, 0x31, 0x38, 0x52, 0x37, 0 },
-    /* FLIGHT */
-    { 0x18, 0x1B, 0x06, 0x07, 0x03, 0x31, 0x38, 0x05, 0x00, 1 },
-};
 
 #define GP_DEAD 40
 
@@ -497,6 +478,14 @@ static void gp_set_bit(uint8_t bm[16], uint8_t code)
         bm[code >> 3] |= (uint8_t)(1u << (code & 7));
 }
 
+static int gp_has_any_rstick_key(const uint8_t map[GP_KEY_COUNT])
+{
+    return map[GP_KEY_RSTICK_UP] != GP_PROFILE_KEY_NONE ||
+           map[GP_KEY_RSTICK_DOWN] != GP_PROFILE_KEY_NONE ||
+           map[GP_KEY_RSTICK_LEFT] != GP_PROFILE_KEY_NONE ||
+           map[GP_KEY_RSTICK_RIGHT] != GP_PROFILE_KEY_NONE;
+}
+
 void app_on_gamepad_report(uint8_t id, const hid_gamepad_report_t *gp)
 {
     if (id >= APP_MAX_HID || !gp)
@@ -504,6 +493,12 @@ void app_on_gamepad_report(uint8_t id, const hid_gamepad_report_t *gp)
     if (!devs[id].active || devs[id].protocol != APP_PROTO_GAMEPAD) {
         app_hid_attached(id, APP_PROTO_GAMEPAD);
         gp_release_all();
+    }
+
+    int active_prof = gp_profiles_active();
+    if ((uint8_t)active_prof != gamepad_last_profile) {
+        gp_release_all();
+        gamepad_last_profile = (uint8_t)active_prof;
     }
 
     int16_t ax = gp->axis[HID_AXIS_X];
@@ -539,58 +534,83 @@ void app_on_gamepad_report(uint8_t id, const hid_gamepad_report_t *gp)
     uint32_t b = gp->buttons;
     int select = (b & (1u << 8)) != 0;   /* button 9 */
 
-    if (select) {
+    /* Select + D-pad keeps the existing built-in profile shortcut. */
+    if (select && dir != 0) {
         uint8_t newdir = (uint8_t)(dir & ~gamepad_prev_dir);
+        int target = -1;
         if (newdir & 1u)
-            gamepad_profile = APP_PROFILE_ARROWS;
+            target = APP_PROFILE_ARROWS;
         else if (newdir & 2u)
-            gamepad_profile = APP_PROFILE_WASD;
+            target = APP_PROFILE_WASD;
         else if (newdir & 4u)
-            gamepad_profile = APP_PROFILE_KEYPAD;
+            target = APP_PROFILE_WASD;
         else if (newdir & 8u)
-            gamepad_profile = APP_PROFILE_FLIGHT;
+            target = APP_PROFILE_ARROWS;
+        if (target >= 0 && gp_profiles_set_active(target) == 0) {
+            gamepad_last_profile = (uint8_t)target;
+            gp_profiles_mark_dirty();
+        }
         gp_release_all();
         gamepad_prev_dir = dir;
         push_mouse(0, 0);
         return;
     }
 
-    const gamepad_profile_t *prof = &gamepad_profiles[gamepad_profile];
     uint8_t desired[16];
     for (int i = 0; i < 16; i++)
         desired[i] = 0;
-    if (up) gp_set_bit(desired, prof->up);
-    if (down) gp_set_bit(desired, prof->down);
-    if (left) gp_set_bit(desired, prof->left);
-    if (right) gp_set_bit(desired, prof->right);
-    if (b & (1u << 0)) gp_set_bit(desired, prof->west);   /* Square */
-    if (b & (1u << 1)) gp_set_bit(desired, prof->south);  /* Cross */
-    if (b & (1u << 2)) gp_set_bit(desired, prof->east);   /* Circle */
-    if (b & (1u << 3)) gp_set_bit(desired, prof->north);  /* Triangle */
-    if (b & (1u << 5)) gp_set_bit(desired, prof->r1);     /* R1 */
-    if (b & (1u << 9)) gp_set_bit(desired, 0x35);         /* Start -> Esc */
+    int dx = 0, dy = 0;
+    int mouse_btn = 0;
 
     int l2 = ((b & (1u << 6)) != 0) || gp->axis[HID_AXIS_RX] > 30;
     int r2 = ((b & (1u << 7)) != 0) || gp->axis[HID_AXIS_RY] > 30;
-    int mouse_btn = (b & (1u << 4)) != 0;   /* L1 */
-    if (r2) {
-        if (prof->r2_mouse)
-            mouse_btn = 1;
-        else
-            gp_set_bit(desired, 0x30);      /* R2 -> Tab */
-    }
-    gp_set_keys(desired);
 
-    int scale = mouse_scale;
-    int dx = gp_stick_delta(right_x, scale, l2 ? 192 : 48,
-                            &gamepad_acc_x);
-    int dy = gp_stick_delta(right_y, scale, l2 ? 192 : 48,
-                            &gamepad_acc_y);
+    {
+        uint8_t map[GP_KEY_COUNT];
+        if (gp_profile_get_keys(active_prof, map) != 0) {
+            for (int i = 0; i < GP_KEY_COUNT; i++)
+                map[i] = GP_PROFILE_KEY_NONE;
+        }
+        if (up) gp_set_bit(desired, map[GP_KEY_UP]);
+        if (down) gp_set_bit(desired, map[GP_KEY_DOWN]);
+        if (left) gp_set_bit(desired, map[GP_KEY_LEFT]);
+        if (right) gp_set_bit(desired, map[GP_KEY_RIGHT]);
+        if (b & (1u << 0)) gp_set_bit(desired, map[GP_KEY_WEST]);
+        if (b & (1u << 1)) gp_set_bit(desired, map[GP_KEY_SOUTH]);
+        if (b & (1u << 2)) gp_set_bit(desired, map[GP_KEY_EAST]);
+        if (b & (1u << 3)) gp_set_bit(desired, map[GP_KEY_NORTH]);
+        if (b & (1u << 4)) gp_set_bit(desired, map[GP_KEY_L1]);
+        if (b & (1u << 5)) gp_set_bit(desired, map[GP_KEY_R1]);
+        if (l2) gp_set_bit(desired, map[GP_KEY_L2]);
+        if (r2) gp_set_bit(desired, map[GP_KEY_R2]);
+        if (b & (1u << 8)) gp_set_bit(desired, map[GP_KEY_SELECT]);
+        if (b & (1u << 9)) gp_set_bit(desired, map[GP_KEY_START]);
+        if (b & (1u << 10)) gp_set_bit(desired, map[GP_KEY_L3]);
+        if (b & (1u << 11)) gp_set_bit(desired, map[GP_KEY_R3]);
+
+        if (gp_has_any_rstick_key(map)) {
+            if (right_y < -GP_DEAD)
+                gp_set_bit(desired, map[GP_KEY_RSTICK_UP]);
+            else if (right_y > GP_DEAD)
+                gp_set_bit(desired, map[GP_KEY_RSTICK_DOWN]);
+            if (right_x < -GP_DEAD)
+                gp_set_bit(desired, map[GP_KEY_RSTICK_LEFT]);
+            else if (right_x > GP_DEAD)
+                gp_set_bit(desired, map[GP_KEY_RSTICK_RIGHT]);
+        } else {
+            int scale = mouse_scale;
+            dx = gp_stick_delta(right_x, scale, l2 ? 192 : 48,
+                                &gamepad_acc_x);
+            dy = gp_stick_delta(right_y, scale, l2 ? 192 : 48,
+                                &gamepad_acc_y);
+        }
+    }
+
+    gp_set_keys(desired);
     gamepad_mouse_buttons = (uint8_t)(mouse_btn ? 1u : 0u);
     push_mouse(dx, dy);
     app_usb_poll();
     gamepad_prev_dir = dir;
-    activity = 1;
 }
 
 void app_hid_attached(uint8_t id, uint8_t protocol)
@@ -670,6 +690,16 @@ void app_on_keyboard_bitmap(uint8_t id, uint8_t mods,
     if (!devs[id].active || devs[id].protocol != APP_PROTO_KEYBOARD)
         app_hid_attached(id, APP_PROTO_KEYBOARD);
 
+    int changed = (devs[id].mods != mods);
+    if (!changed) {
+        for (int b = 0; b < 16; b++) {
+            if (devs[id].keys[b] != keys_bitmap[b]) {
+                changed = 1;
+                break;
+            }
+        }
+    }
+
     uint8_t old_comb = combined_mods();
     devs[id].mods = mods;
     uint8_t new_comb = combined_mods();
@@ -711,7 +741,8 @@ void app_on_keyboard_bitmap(uint8_t id, uint8_t mods,
     }
 
     update_modifiers(old_comb, new_comb);
-    activity = 1;
+    if (changed)
+        activity = 1;
 }
 void app_on_mouse_report(uint8_t id, uint8_t buttons, int dx, int dy,
                          int wheel)
@@ -723,6 +754,8 @@ void app_on_mouse_report(uint8_t id, uint8_t buttons, int dx, int dy,
         devs[id].protocol = APP_PROTO_MOUSE;
         devs[id].buttons = 0;
     }
+    int changed = ((devs[id].buttons != (buttons & 0x0Fu)) ||
+                   dx != 0 || dy != 0 || wheel != 0);
     devs[id].buttons = buttons & 0x0Fu;
 
     int32_t sdx = (int32_t)dx * mouse_scale;
@@ -751,7 +784,8 @@ void app_on_mouse_report(uint8_t id, uint8_t buttons, int dx, int dy,
 
     push_mouse((int)sdx, (int)sdy);
     app_usb_poll();
-    activity = 1;
+    if (changed)
+        activity = 1;
 }
 
 int app_take_activity(void)

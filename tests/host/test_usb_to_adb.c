@@ -19,7 +19,7 @@ uint32_t time_us(void)
 
 static uint8_t q_cmd;
 static int q_cmd_valid;
-static uint8_t q_data[4];
+static uint8_t q_data[8];
 static int q_data_len;
 static uint8_t reply[8];
 static int reply_len;
@@ -57,7 +57,7 @@ static int run_cmd(uint8_t cmd, const uint8_t *data, int dlen)
     q_cmd = cmd;
     q_cmd_valid = 1;
     q_data_len = dlen;
-    for (int i = 0; i < dlen && i < 4; i++)
+    for (int i = 0; i < dlen && i < 8; i++)
         q_data[i] = data[i];
     adb_device_poll();
     return reply_len;
@@ -189,7 +189,7 @@ int main(void)
     app_set_host_configured(1);
     app_on_mouse_report(0, 0, 0, 0, 2);
     assert(run_cmd(0x3E, 0, 0) == 2);
-    assert(reply[0] == 0x16 && reply[1] == 1);  /* wheel|host_cfg, 1x */
+    assert(reply[0] == 0x26 && reply[1] == 1);  /* proto2, wheel|host_cfg, 1x */
     {
         uint8_t cfg[2] = {0x17, 4};  /* real-right, wheel, host-cfg, 4x */
         assert(run_cmd(0x3A, cfg, 2) == -1);
@@ -205,7 +205,7 @@ int main(void)
     assert(app_get_mouse_scale() == 4);
     assert(app_get_scroll_mode() == APP_SCROLL_WHEEL);
     assert(app_host_configured() == 1);
-    assert(run_cmd(0x3E, 0, 0) == 2 && reply[0] == 0x17 && reply[1] == 4);
+    assert(run_cmd(0x3E, 0, 0) == 2 && reply[0] == 0x27 && reply[1] == 4);
 
     /* Changing right-click mode must not clobber a host-selected wheel
      * handler; an ADB reset still restores the mode default. */

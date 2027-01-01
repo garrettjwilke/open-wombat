@@ -75,6 +75,17 @@ SECTIONS
      * Data/bss must stay below it. */
     ASSERT(_bss_end <= 0xA0000800, "data/bss overlap the USB BDT at 0xA0000800")
 
+    /* A small second region above the BDT for profile/mailbox buffers,
+     * leaving the stack (top 0xA0003FF0) at least 8 KB of headroom. */
+    .bss.hi 0xA0000A00 (NOLOAD) :
+    {
+        _bss_hi_start = .;
+        *(.bsshi .bsshi.*)
+        . = ALIGN(4);
+        _bss_hi_end = .;
+    } > ram
+    ASSERT(_bss_hi_end <= 0xA0002000, "high bss overlaps the stack headroom")
+
     /DISCARD/ :
     {
         *(.got) *(.got.*)          /* lld emits an unused MIPS GOT stub */

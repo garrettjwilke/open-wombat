@@ -11,6 +11,7 @@
  */
 
 #include "pic32/flash.h"
+#include "adb/adb_device.h"
 
 #define NVMCON    (*(volatile uint32_t *)0xBF80F400u)
 #define NVMCONCLR (*(volatile uint32_t *)0xBF80F404u)
@@ -42,6 +43,8 @@ static int nvm_unlock(uint32_t op)
     NVMCONSET = NVMCON_WR;
 
     while (NVMCON & NVMCON_WR) {
+        /* Keep answering the Mac while the flash controller is busy. */
+        adb_device_poll();
     }
 
     NVMCONCLR = NVMCON_WREN;

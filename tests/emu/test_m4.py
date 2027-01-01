@@ -344,7 +344,7 @@ def menu_key(emu, dev, usage):
 def expected_menu(mode, scale, scroll):
     rb = "real right button" if mode == 1 else "ctrl left click"
     sw = "true wheel" if scroll == 1 else "arrow keys"
-    return ("open-wombat 0.6.0 preferences\n"
+    return ("open-wombat 0.7.3 preferences\n"
             "1 right button is %s\n"
             "2 mouse speed is %dx\n"
             "3 scroll wheel is %s\n"
@@ -357,12 +357,12 @@ def test_host_config_protocol():
     drain_kbd_events(emu)
     exchange(emu, (0x3B, bytes([0x63, 0x77])))
     r = exchange(emu, (0x3E,))
-    require(r == [(0x3E, b"\x10\x01")],
-            "host config: Talk reg2 reports protocol 1 defaults")
+    require(r == [(0x3E, b"\x20\x01")],
+            "host config: Talk reg2 reports protocol 2 defaults")
     # Write real-right, true-wheel, host-configured, 2x via Listen reg2.
     exchange(emu, (0x3A, bytes([0x17, 0x02])))
     r = exchange(emu, (0x3E,))
-    require(r == [(0x3E, b"\x17\x02")],
+    require(r == [(0x3E, b"\x27\x02")],
             "host config: Talk reg2 reads back shadow immediately")
     for _ in range(20):
         emu.run_chunks(1, instructions=50000)
@@ -379,7 +379,7 @@ def test_host_config_protocol():
             "host config: saved right-click mode restored on reset")
     exchange(emu2, (0x3B, bytes([0x63, 0x77])))
     r = exchange(emu2, (0x3E,))
-    require(r == [(0x3E, b"\x17\x02")],
+    require(r == [(0x3E, b"\x27\x02")],
             "host config: saved config restored after reboot")
     wheel_report(emu2, dev2, 2)
     r = exchange(emu2, (0x3C,))

@@ -23,15 +23,23 @@ void adb_mouse_add(int dx, int dy, uint8_t buttons);
  * byte 3 = signed wheel delta (positive = up/away). Wheel deltas are dropped
  * for standard/extended handlers so they cannot strand SRQ. */
 #define ADB_MOUSE_HANDLER_WHEEL 0x77u
-#define ADB_MOUSE_CONFIG_VERSION 1u
+#define ADB_MOUSE_CONFIG_VERSION 2u
+#define ADB_MOUSE_CONFIG_WRITE_V1 1u
+#define ADB_MOUSE_CONFIG_VERSION_V3 3u
+#define ADB_OW_V3_STATUS_MAGIC 0x57u
+#define ADB_OW_V3_SNAPSHOT_HDR 8
+#define ADB_OW_V3_SNAPSHOT_SIZE (ADB_OW_V3_SNAPSHOT_HDR + 10 * 40)
 void adb_mouse_add_wheel(int dz);
 
 /* Host-side configuration protocol on mouse register 2 (handler 0x77 only).
- * Two-byte Talk/Listen format:
- *   byte 0: bits 7..4 = protocol version (1), bit 0 = right-click mode
+ * Protocol v2 Talk/Listen is two bytes:
+ *   byte 0: bits 7..4 = protocol version (2), bit 0 = right-click mode
  *           (0 Ctrl+left, 1 real right button), bit 1 = scroll mode
  *           (0 arrow keys, 1 true wheel), bit 2 = host configured
  *   byte 1: mouse scale (1..16)
+ * Listen [0x30, 0x00] enables protocol v3. After that, Talk reg2 always
+ * returns an 8-byte status block and Listen reg2 is 8 bytes. Snapshot
+ * chunks are read from Talk reg1 while a transfer is pending.
  * The device keeps a shadow of the active settings so Talk reg2 always
  * reflects the latest values. A host write sets host_configured and is
  * reported once through adb_device_take_mouse_config() for the app layer to
@@ -40,6 +48,9 @@ void adb_device_set_mouse_config(uint8_t right_click_mode, uint8_t mouse_scale,
                                  uint8_t scroll_mode, uint8_t host_configured);
 int adb_device_take_mouse_config(uint8_t *right_click_mode, uint8_t *mouse_scale,
                                  uint8_t *scroll_mode, uint8_t *host_configured);
+/* Bumped on every reg-2 host config/profile exchange; the main loop uses it
+ * to defer flash writes until the host has been idle. */
+uint32_t adb_device_config_activity(void);
 
 /* Default ADB handler ID for the mouse (1 = standard 2-byte, 4 = extended
  * 3-byte with right/middle/fourth buttons). Applied on resets too. */

@@ -14,6 +14,7 @@
 #include "pic32/usb_regs.h"
 #include "pic32/usb_otg.h"
 #include "pic32/time.h"
+#include "adb/adb_device.h"
 
 #define BDT_PHYS 0x0800u        /* same BDT address the stock firmware uses */
 
@@ -45,6 +46,10 @@ static inline void apply_target(void)
 static int wait_trn(void)
 {
     for (uint32_t i = 0; i < 200000u; i++) {
+        /* Keep servicing the bit-banged ADB device while waiting on a USB
+         * token. Otherwise hub rescans or stalled USB tokens can block the
+         * main loop long enough for the Mac's ADB commands to be missed. */
+        adb_device_poll();
         if (U1IR & INT_TRN)
             return 1;
     }
@@ -147,7 +152,9 @@ void usb_otg_clear_detach(void)
 
 void usb_otg_init(void)
 {
-    U1IE = 0;
+    /* Keep USB interrupt flags updating while polling them (CPU interrupts
+     * stay disabled globally in this firmware). */
+    U1IE = INT_ATTACH | INT_DETACH;
     U1EIE = 0;
     U1CON = 0;
     U1IR = 0xFF;
@@ -181,9 +188,12 @@ void usb_otg_init(void)
     U1EP0 = EP_RETRYDIS | EP_CONDIS | EP_RXEN | EP_TXEN | EP_HSHK;
     U1ADDR = 0;
 
-    U1CON = CON_HOSTEN;
-    U1CON = CON_HOSTEN | CON_PPBRST;
-    U1CON = CON_HOSTEN;
+    /* Start SOF generation in host mode. Without SOFEN, a root device
+     * plugged in after boot never raises an attach event and the host sits
+     * in the "waiting for USB" state until power cycle. */
+    U1CON = CON_HOSTEN | CON_SOFEN;
+    U1CON = CON_HOSTEN | CON_SOFEN | CON_PPBRST;
+    U1CON = CON_HOSTEN | CON_SOFEN;
     U1OTGCON = OTG_CON_DPPULDWN | OTG_CON_DMPULDWN;
     U1OTGCON |= OTG_CON_VBUSON;
     delay_us(1000);

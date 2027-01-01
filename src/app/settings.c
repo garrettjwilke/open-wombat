@@ -23,6 +23,7 @@
 
 #include "app/settings.h"
 #include "pic32/flash.h"
+#include "app/gamepad_profiles.h"
 
 #define SETTINGS_MAGIC         0x4F574234u
 #define SETTINGS_VERSION       3u
@@ -134,6 +135,33 @@ int settings_save(const settings_t *s)
 
     const uint32_t *check = (const uint32_t *)SETTINGS_VIRT;
     for (uint32_t i = 0; i < sizeof(blob) / 4u; i++) {
+        if (check[i] != words[i])
+            return -1;
+    }
+    return 0;
+}
+
+
+int settings_load_profiles(void)
+{
+    const uint8_t *page = (const uint8_t *)GP_STORE_VIRT;
+    return gp_profiles_load_blob(page, GP_STORE_SIZE);
+}
+
+int settings_save_profiles(void)
+{
+    uint8_t blob[GP_STORE_SIZE];
+    if (gp_profiles_build_blob(blob, (int)sizeof(blob)) != GP_STORE_SIZE)
+        return -1;
+    if (flash_erase_page(GP_STORE_PHYS) != 0)
+        return -1;
+    const uint32_t *words = (const uint32_t *)blob;
+    for (uint32_t i = 0; i < GP_STORE_SIZE / 4u; i++) {
+        if (flash_write_word(GP_STORE_PHYS + i * 4u, words[i]) != 0)
+            return -1;
+    }
+    const uint32_t *check = (const uint32_t *)GP_STORE_VIRT;
+    for (uint32_t i = 0; i < GP_STORE_SIZE / 4u; i++) {
         if (check[i] != words[i])
             return -1;
     }

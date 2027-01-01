@@ -611,8 +611,8 @@ class WombatEmu:
                 op = nv & 0xF
                 addr = self.nvm[0x420] & 0x1FFFFFFF
                 err = 0
-                if op == 0x4:               # page erase (settings page only)
-                    if 0x1D03F800 <= addr < 0x1D03FC00 and (addr & 0x3FF) == 0:
+                if op == 0x4:               # page erase (settings pages 1+2)
+                    if 0x1D03F800 <= addr < 0x1D040000 and (addr & 0x3FF) == 0:
                         self.uc.mem_write(addr, b"\xff" * 1024)
                     else:
                         err = 1

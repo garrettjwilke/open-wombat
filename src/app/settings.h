@@ -34,4 +34,8 @@ int settings_load(settings_t *s);
 /* Erase + program the settings page. Returns 0 on success. */
 int settings_save(const settings_t *s);
 
+/* Load/save the game controller profile store from the second KB page. */
+int settings_load_profiles(void);
+int settings_save_profiles(void);
+
 #endif

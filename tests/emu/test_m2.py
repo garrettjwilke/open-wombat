@@ -147,7 +147,22 @@ def test_root_detach_reattach():
     require(r == [(0x2C, b"\x09\xff")], "root replug: keyboard works after replug")
 
 
+def test_boot_no_device_then_attach():
+    emu = h.WombatEmu(root=None)
+    emu.run_chunks(10, instructions=100000)
+    kbd = h.make_keyboard_device()
+    emu.attach_root(kbd)
+    ok = emu.run_until(lambda: kbd.configured == 1 and kbd.proto == 0,
+                       max_chunks=80, instructions=100000)
+    require(ok, "cold plug: USB device attached after boot enumerates")
+    kbd.queue_report(1, h.kbd_report(0, [0x04]))     # 'a'
+    emu.run_chunks(1, instructions=100000)
+    r = exchange(emu, (0x2C,))
+    require(r == [(0x2C, b"\x00\xff")], "cold plug: keyboard works after later attach")
+
+
 def main():
+    test_boot_no_device_then_attach()
     test_launch_and_mouse_via_hub()
     test_hotplug_mouse()
     test_unplug_replug()

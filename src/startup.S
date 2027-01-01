@@ -108,6 +108,21 @@ _reset:
     nop
 2:
 
+    /* Zero .bss.hi (above the USB BDT). */
+    lui   $t0, %hi(_bss_hi_start)
+    addiu $t0, $t0, %lo(_bss_hi_start)
+    lui   $t1, %hi(_bss_hi_end)
+    addiu $t1, $t1, %lo(_bss_hi_end)
+21:
+    sltu  $t2, $t0, $t1
+    beq   $t2, $zero, 22f
+    nop
+    sb    $zero, 0($t0)
+    addiu $t0, $t0, 1
+    b     21b
+    nop
+22:
+
     /* Copy .data from its flash load address to RAM. */
     lui   $t0, %hi(_data_lma)
     addiu $t0, $t0, %lo(_data_lma)

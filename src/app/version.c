@@ -3,4 +3,4 @@
 #include "app/version.h"
 
 const char open_wombat_version[] =
-    "open-wombat " OPEN_WOMBAT_VERSION " (M4+menu)";
+    "open-wombat " OPEN_WOMBAT_VERSION " (M4+menu+v3)";

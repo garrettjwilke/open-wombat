@@ -49,7 +49,12 @@ protocol and needs a matching driver on the Mac; without one, leave it in
 arrow-key mode. A matching host such as crisp OS detects open-wombat over ADB
 (handler 0x77) and exposes a native settings page, so no key combo or text
 editor is needed there: the page can change right-click behavior, mouse
-speed, and wheel mode directly, and the adapter saves the changes to flash.
+speed, wheel mode, and game-controller profiles directly, and the adapter
+saves the changes to flash. Game-controller profiles map each controller
+control (D-pad/left stick, face buttons, L1/R1/L2/R2, Select/Start, L3/R3,
+and right-stick directions) to an ADB keyboard key; up to eight named custom
+profiles are stored alongside the two built-in profiles (Arrows and WASD),
+which can be remapped the same way.
 
 ## Build
 

@@ -4,6 +4,7 @@
  * LEDs (active low, mapping confirmed on hardware):
  *   LED A (D2, RB7): steady on once the USB host layer is ready;
  *   LED B (D3, RA0): pulses for ~80 ms on keyboard/mouse activity.
+ *     Idle HID reports and gamepad reports do not light it.
  *
  * Bring-up diagnostics while the host is not ready:
  *   both off             : startup did not run / GPIO not driven
@@ -20,6 +21,7 @@
 #include "adb/adb_device.h"
 #include "app/usb_to_adb.h"
 #include "app/settings.h"
+#include "app/gamepad_profiles.h"
 #include "usb/usb_host.h"
 
 #define LED_A_MASK     (1u << 7)   /* RB7 -> D2 (A) */
@@ -58,6 +60,7 @@ int main(void)
 
     settings_t cfg;
     settings_load(&cfg);
+    (void)settings_load_profiles();
     app_usb_to_adb_init();
     adb_device_init();
     app_set_right_click_mode(cfg.right_click_mode);
@@ -73,10 +76,23 @@ int main(void)
     uint32_t led_b_until = 0;
     int host_save_pending = 0;
     uint32_t host_save_at = 0;
+    int profile_save_pending = 0;
+    uint32_t profile_save_at = 0;
+    uint32_t last_cfg_activity = 0;
 
     for (;;) {
         usb_host_task();
         adb_device_poll();
+        {
+            uint32_t act = adb_device_config_activity();
+            if (act != last_cfg_activity) {
+                last_cfg_activity = act;
+                if (host_save_pending)
+                    host_save_at = time_us() + 400000u;
+                if (profile_save_pending)
+                    profile_save_at = time_us() + 800000u;
+            }
+        }
         {
             uint8_t rc, ms, sm, hc;
             if (adb_device_take_mouse_config(&rc, &ms, &sm, &hc)) {
@@ -109,6 +125,15 @@ int main(void)
             s.host_configured = app_host_configured();
             (void)settings_save(&s);
             host_save_pending = 0;
+        }
+        if (gp_profiles_take_dirty()) {
+            profile_save_pending = 1;
+            profile_save_at = time_us() + 800000u;
+        }
+        if (profile_save_pending &&
+            (int32_t)(time_us() - profile_save_at) >= 0) {
+            (void)settings_save_profiles();
+            profile_save_pending = 0;
         }
 
         now = time_us();

@@ -44,8 +44,9 @@ Host-mode facts relied on:
 - Root port reset holds `U1CON.USBRST` for ~12 ms, releases it and waits
   ~20 ms. `U1OTGCON` enables D+/D- pull-downs and VBUS; `U1PWRC.USBPWR` powers
   the module; `U1EP0` uses the stock host value (handshake, TX/RX, control
-  disable, hardware NAK retry off). These sequences follow the stock setup
-  pattern and still need real-hardware validation in M2.
+  disable, hardware NAK retry off). `usb_otg_init()` starts SOF generation
+  (`U1CON.SOFEN`) and enables the attach/detach interrupt flags in `U1IE` so a
+  root device plugged in after boot still raises `ATTACHIF` while polling.
 - `delay_us()` polls the ADB engine while waiting, so port resets and hub
   power delays do not leave the Mac without ADB responses.
 
