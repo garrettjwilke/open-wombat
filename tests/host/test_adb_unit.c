@@ -204,9 +204,11 @@ int main(void)
     assert(adb_kbd_queue_tap(0x3E) == 1);
     assert(run_cmd(0x2C, 0, 0) == 2);
     assert(reply[0] == 0x3E && reply[1] == 0xBE);
-    for (int i = 0; i < 8; i++)
+    for (int i = 0; i < 28; i++)
         assert(adb_kbd_queue_tap(0x3D) == 1);
     assert(adb_kbd_queue_tap(0x3D) == 0);   /* no room for a complete pair */
+    /* Key-up events still fit in the release reserve when presses are full. */
+    adb_kbd_push_event(0x80u | 0x00u);
     assert(run_cmd(0x2C, 0, 0) == 2);
     assert(reply[0] == 0x3D && reply[1] == 0xBD);
 

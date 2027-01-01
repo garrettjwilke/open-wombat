@@ -47,6 +47,7 @@ typedef struct {
     uint8_t mode;
     uint16_t mps;
     uint8_t toggle;
+    uint8_t err_streak;
     hid_report_map_t map;
 } hid_iface_t;
 
@@ -156,6 +157,7 @@ static int hid_add(uint8_t addr, uint8_t iface, uint8_t protocol,
             hids[i].ep_in = ep_in;
             hids[i].mps = mps;
             hids[i].toggle = 0;
+            hids[i].err_streak = 0;
             hids[i].mode = mode;
             if (map)
                 hids[i].map = *map;
@@ -486,7 +488,10 @@ static int enumerate_device(uint8_t new_addr, int allow_hub, int low_speed)
             continue;
         if (ctrl_out(new_addr, mps, low_speed, 0x21, 0x0B, 0, hids[i].iface, 0, 0) != 0)
             goto fail;
-        (void)ctrl_out(new_addr, mps, low_speed, 0x21, 0x0A, 0, hids[i].iface, 0, 0);
+        /* Keyboards get a 200 ms idle rate (50 * 4 ms) so any missed USB
+         * key-up report self-heals before the Mac's 400 ms key repeat starts. */
+        uint16_t idle_val = (hids[i].protocol == HID_PROTO_KEYBOARD) ? 0x3200u : 0u;
+        (void)ctrl_out(new_addr, mps, low_speed, 0x21, 0x0A, idle_val, hids[i].iface, 0, 0);
     }
 
     /* Prefer a boot keyboard over extra report-protocol keyboard collections
@@ -532,8 +537,9 @@ static int enumerate_device(uint8_t new_addr, int allow_hub, int low_speed)
             goto fail;
         (void)ctrl_out(new_addr, mps, low_speed, 0x21, 0x0B, 1, rc[i].iface,
                        0, 0);   /* SET_PROTOCOL(report) */
-        (void)ctrl_out(new_addr, mps, low_speed, 0x21, 0x0A, 0, rc[i].iface,
-                       0, 0);   /* SET_IDLE(0) */
+        uint16_t idle_val = (proto == HID_PROTO_KEYBOARD) ? 0x3200u : 0u;
+        (void)ctrl_out(new_addr, mps, low_speed, 0x21, 0x0A, idle_val, rc[i].iface,
+                       0, 0);   /* SET_IDLE (200 ms for keyboards, 0 otherwise) */
     }
 
     if (cand.found && allow_hub) {
@@ -621,8 +627,18 @@ void usb_host_task(void)
             max = sizeof(buf);
         set_target(hids[i].addr, addr_ls[hids[i].addr]);
         int r = usb_otg_in(hids[i].ep_in, buf, max, &got, hids[i].toggle);
-        if (r != USB_OK)
+        if (r != USB_OK) {
+            if (r == USB_ERROR) {
+                if (++hids[i].err_streak >= 2) {
+                    hids[i].toggle ^= 1;
+                    hids[i].err_streak = 0;
+                }
+            } else if (r == USB_NAK) {
+                hids[i].err_streak = 0;
+            }
             continue;
+        }
+        hids[i].err_streak = 0;
         hids[i].toggle ^= 1;
         if (got == 0)
             continue;

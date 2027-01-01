@@ -41,7 +41,8 @@
 #define REG2 2
 #define REG3 3
 
-#define KBD_EVENT_QUEUE 16
+#define KBD_EVENT_QUEUE 64
+#define KBD_RELEASE_RESERVE 8
 
 static uint8_t kbd_addr, kbd_handler, kbd_flags;
 static uint8_t mouse_addr, mouse_handler, mouse_flags;
@@ -262,8 +263,15 @@ void adb_device_init(void)
 
 void adb_kbd_push_event(uint8_t event)
 {
-    if (kbd_ev_count >= KBD_EVENT_QUEUE)
+    int is_release = (event & 0x80u) != 0;
+
+    if (!is_release && kbd_ev_count >= KBD_EVENT_QUEUE - KBD_RELEASE_RESERVE)
         return;
+    if (kbd_ev_count >= KBD_EVENT_QUEUE) {
+        /* Never drop a key-up event: evict the oldest queued entry instead. */
+        kbd_ev_head = (kbd_ev_head + 1) % KBD_EVENT_QUEUE;
+        kbd_ev_count--;
+    }
     int tail = (kbd_ev_head + kbd_ev_count) % KBD_EVENT_QUEUE;
     kbd_events[tail] = event;
     kbd_ev_count++;
@@ -271,7 +279,7 @@ void adb_kbd_push_event(uint8_t event)
 
 int adb_kbd_queue_tap(uint8_t keycode)
 {
-    if (KBD_EVENT_QUEUE - kbd_ev_count < 2)
+    if (kbd_ev_count + 2 > KBD_EVENT_QUEUE - KBD_RELEASE_RESERVE)
         return 0;
     adb_kbd_push_event(keycode);
     adb_kbd_push_event((uint8_t)(0x80u | keycode));
